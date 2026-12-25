@@ -97,18 +97,6 @@ Apri **Impostazioni** in alto a destra su LumaTV per configurare:
 
 ---
 
-## Comandi per pubblicare su GitHub
-
-```bash
-git init -b main
-git add .
-git commit -m "Initial release: LumaTV"
-git remote add origin https://github.com/<tuo-utente>/LumaTV.git
-git push -u origin main
-```
-
----
-
 ## Disclaimer
 
 - LumaTV **non ospita né trasmette** contenuti protetti da copyright: funge esclusivamente da launcher e player per flussi gratuiti/pubblici o playlist M3U inserite dall'utente.

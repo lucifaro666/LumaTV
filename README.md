@@ -4,6 +4,8 @@ Launcher ultra-leggero per **Amazon Fire TV Stick** (testato su **Fire OS 7.7.1.
 
 > **APK finale: ~2,2 MB** — zero pubblicità, zero servizi inutili in background.
 
+![LumaTV Home](screenshots/home.png)
+
 ---
 
 ## Compatibilità

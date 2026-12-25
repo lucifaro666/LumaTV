@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LumaTV</string>
+    <string name="accessibility_desc">Apre automaticamente LumaTV al posto della schermata Home di Amazon.</string>
+</resources>

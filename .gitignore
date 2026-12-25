@@ -1,0 +1,11 @@
+build/
+dist/
+libs/
+*.apk
+*.aar
+*.jar
+*.keystore
+*.jks
+.DS_Store
+*.log
+local.properties

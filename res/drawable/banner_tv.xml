@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep royal blue to cyan diagonal gradient background -->
+    <path android:pathData="M0,0 L320,0 L320,180 L0,180 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="320"
+                android:endY="180"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF0F172A" />
+                <item android:offset="0.48" android:color="#FF1D4ED8" />
+                <item android:offset="1.0" android:color="#FF0284C7" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle glowing orb top right -->
+    <path android:pathData="M265,28 m-95,0 a95,95 0 1,0 190,0 a95,95 0 1,0 -190,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="265"
+                android:centerY="28"
+                android:gradientRadius="95"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#5538BDF8" />
+                <item android:offset="1.0" android:color="#0038BDF8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Broadcast signal arcs behind TV -->
+    <path
+        android:pathData="M142,46 Q160,30 178,46"
+        android:strokeWidth="4"
+        android:strokeColor="#99BAE6FD"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M130,36 Q160,12 190,36"
+        android:strokeWidth="3.5"
+        android:strokeColor="#557DD3FC"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Stylized TV screen frame -->
+    <path
+        android:pathData="M108,58 L212,58 Q222,58 222,68 L222,126 Q222,136 212,136 L108,136 Q98,136 98,126 L98,68 Q98,58 108,58 Z"
+        android:fillColor="#22FFFFFF"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFFFF" />
+
+    <!-- Play triangle centered inside TV screen -->
+    <path
+        android:pathData="M148,80 L178,97 L148,114 Z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- Minimal TV stand -->
+    <path
+        android:pathData="M136,148 L184,148"
+        android:strokeWidth="5"
+        android:strokeColor="#E0FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M160,136 L160,148"
+        android:strokeWidth="5"
+        android:strokeColor="#E0FFFFFF" />
+
+    <!-- Live indicator pill (top left, wide enough for full L-I-V-E) -->
+    <path
+        android:pathData="M24,22 L92,22 Q100,22 100,30 L100,40 Q100,48 92,48 L24,48 Q16,48 16,40 L16,30 Q16,22 24,22 Z"
+        android:fillColor="#CC05070C" />
+    <path
+        android:pathData="M31,35 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
+        android:fillColor="#FFEF4444" />
+    <!-- Crisp vector 'LIVE' -->
+    <!-- L -->
+    <path
+        android:pathData="M45,29 L45,41 L52,41"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- I -->
+    <path
+        android:pathData="M58,29 L58,41"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- V -->
+    <path
+        android:pathData="M64,29 L69,41 L74,29"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- E -->
+    <path
+        android:pathData="M88,29 L80,29 L80,41 L88,41 M80,35 L86,35"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

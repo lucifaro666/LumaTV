@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Sleek rounded gradient badge -->
+    <path android:pathData="M12,2 L36,2 Q46,2 46,12 L46,36 Q46,46 36,46 L12,46 Q2,46 2,36 L2,12 Q2,2 12,2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="4"
+                android:startY="4"
+                android:endX="44"
+                android:endY="44"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF0EA5E9" />
+                <item android:offset="0.55" android:color="#FF2563EB" />
+                <item android:offset="1.0" android:color="#FF4338CA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft inner glow top-left -->
+    <path android:pathData="M14,12 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="14"
+                android:centerY="12"
+                android:gradientRadius="12"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#55FFFFFF" />
+                <item android:offset="1.0" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized 'L' frame + light spark dot -->
+    <path
+        android:pathData="M16,13 L16,32 Q16,34 18,34 L33,34"
+        android:strokeWidth="4.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- Glowing play/light triangle nested inside the 'L' -->
+    <path
+        android:pathData="M24,15 L34,21 L24,27 Z"
+        android:fillColor="#FFBAE6FD" />
+</vector>

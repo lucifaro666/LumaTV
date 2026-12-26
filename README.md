@@ -6,6 +6,8 @@ Launcher ultra-leggero per **Amazon Fire TV Stick** (testato su **Fire OS 7.7.1.
 
 ![LumaTV Home](screenshots/home.png?raw=true&v=2)
 
+![LumaTV Live TV OSD](screenshots/tv-osd.png?raw=true&v=1)
+
 ---
 
 ## Compatibilità

@@ -36,6 +36,7 @@ import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
+import com.google.android.exoplayer2.util.MimeTypes;
 
 import org.json.JSONArray;
 import org.xmlpull.v1.XmlPullParser;
@@ -850,7 +851,13 @@ public class TvActivity extends Activity {
         } else if (httpFactory != null) {
             httpFactory.setUserAgent(ua);
         }
-        MediaItem item = MediaItem.fromUri(Uri.parse(currentChannel.url));
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(currentChannel.url));
+        if (currentChannel.url.toLowerCase(Locale.ROOT).contains(".mpd")) {
+            mb.setMimeType(MimeTypes.APPLICATION_MPD);
+        } else {
+            mb.setMimeType(MimeTypes.APPLICATION_M3U8);
+        }
+        MediaItem item = mb.build();
         player.setMediaItem(item);
         player.prepare();
         player.setPlayWhenReady(true);

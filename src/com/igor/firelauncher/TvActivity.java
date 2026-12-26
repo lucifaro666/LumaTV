@@ -347,7 +347,7 @@ public class TvActivity extends Activity {
         drawer.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("Tieni premuto OK per preferiti");
+        hint.setText("MENU/Destra: cerca  •  Tieni OK: preferiti");
         hint.setTextColor(Color.parseColor("#64748B"));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         hint.setPadding(dp(8), 0, dp(8), dp(8));
@@ -398,7 +398,22 @@ public class TvActivity extends Activity {
         channelListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                playDisplayedIndex(position);
+                if (position < 0 || position >= displayedChannels.size()) return;
+                Channel picked = displayedChannels.get(position);
+                // Clear any active search filter so Up/Down zapping works across the full channel list
+                if (!currentFilter.isEmpty()) {
+                    currentFilter = "";
+                    searchInput.setText("");
+                    rebuildChannelList();
+                }
+                int fullIdx = 0;
+                for (int i = 0; i < displayedChannels.size(); i++) {
+                    if (picked.url.equals(displayedChannels.get(i).url)) {
+                        fullIdx = i;
+                        break;
+                    }
+                }
+                playDisplayedIndex(fullIdx);
                 drawer.setVisibility(View.GONE);
             }
         });
@@ -856,14 +871,24 @@ public class TvActivity extends Activity {
                 showBanner(5500);
                 return true;
             }
+            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SEARCH) {
+                drawer.setVisibility(View.VISIBLE);
+                searchInput.requestFocus();
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
-                    || keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 drawer.setVisibility(View.VISIBLE);
                 if (currentDisplayedIndex >= 0) channelListView.setSelection(currentDisplayedIndex);
                 channelListView.requestFocus();
                 return true;
             }
         } else {
+            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SEARCH
+                    || (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && !searchInput.hasFocus())) {
+                searchInput.requestFocus();
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_BACK && currentChannel != null) {
                 drawer.setVisibility(View.GONE);
                 return true;

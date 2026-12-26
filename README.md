@@ -11,6 +11,8 @@
 ![Build](https://img.shields.io/badge/Build-aapt2%20%2B%20d8%20(No%20Gradle)-10B981?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-slate?style=flat-square)
 
+![LumaTV Demo](screenshots/demo.gif?raw=true&v=1)
+
 ![LumaTV Home](screenshots/home.png?raw=true&v=2)
 
 ![LumaTV Live TV OSD](screenshots/tv-osd.png?raw=true&v=1)

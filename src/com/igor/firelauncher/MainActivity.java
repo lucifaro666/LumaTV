@@ -69,6 +69,12 @@ public class MainActivity extends Activity {
     public static final String KEY_JF_TOKEN = "jellyfin_token";
     public static final String KEY_JF_USER = "jellyfin_user";
     public static final String KEY_STREMIO_AUTH = "stremio_auth_key";
+    public static final String KEY_USER_HIDDEN_APPS = "user_hidden_apps";
+    public static final String KEY_SHOW_WEATHER = "show_weather";
+    public static final String KEY_WEATHER_LAT = "weather_lat";
+    public static final String KEY_WEATHER_LON = "weather_lon";
+    public static final String KEY_WEATHER_TEXT = "weather_text";
+    public static final String KEY_WEATHER_TS = "weather_ts";
     public static final String DEFAULT_M3U_URL = "builtin://italy";
     public static final String DEFAULT_JF_URL = "";
     public static final String DEFAULT_JF_TOKEN = "";
@@ -89,6 +95,7 @@ public class MainActivity extends Activity {
 
     private TextView clockView;
     private TextView dateView;
+    private TextView weatherView;
     private ImageView bgImageView;
     private LinearLayout continueSection;
     private LinearLayout continueRow;
@@ -175,6 +182,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(clockTick, 15000);
         scheduleWallpaper();
         loadContinueWatchingAsync();
+        loadWeatherAsync();
     }
 
     @Override
@@ -449,6 +457,21 @@ public class MainActivity extends Activity {
         dateView.setShadowLayer(6f, 0f, 1f, Color.parseColor("#CC000000"));
         clockBox.addView(dateView);
 
+        weatherView = new TextView(this);
+        weatherView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        weatherView.setTextColor(Color.parseColor("#BAE6FD"));
+        weatherView.setShadowLayer(6f, 0f, 1f, Color.parseColor("#CC000000"));
+        weatherView.setPadding(dp(12), 0, 0, 0);
+        String cachedWeather = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_WEATHER_TEXT, "");
+        boolean showW = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_WEATHER, true);
+        if (showW && !cachedWeather.isEmpty()) {
+            weatherView.setText(cachedWeather);
+            weatherView.setVisibility(View.VISIBLE);
+        } else {
+            weatherView.setVisibility(View.GONE);
+        }
+        clockBox.addView(weatherView);
+
         // Top right quick pills (clean & compact)
         header.addView(makePill("Impostazioni", new View.OnClickListener() {
             @Override
@@ -486,8 +509,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         List<AppItem> allApps = loadInstalledApps();
+        Set<String> userHidden = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getStringSet(KEY_USER_HIDDEN_APPS, new HashSet<String>());
         List<AppItem> orderedApps = new ArrayList<>();
         for (String pinnedPkg : PINNED_PACKAGES) {
+            if (userHidden.contains(pinnedPkg)) continue;
             for (AppItem item : allApps) {
                 if (item.pkg.equals(pinnedPkg)) {
                     orderedApps.add(item);
@@ -496,7 +522,8 @@ public class MainActivity extends Activity {
             }
         }
         for (AppItem item : allApps) {
-            if (!PINNED_PACKAGES.contains(item.pkg) && !HIDDEN_PACKAGES.contains(item.pkg)) {
+            if (!PINNED_PACKAGES.contains(item.pkg) && !HIDDEN_PACKAGES.contains(item.pkg)
+                    && !userHidden.contains(item.pkg)) {
                 orderedApps.add(item);
             }
         }
@@ -764,7 +791,11 @@ public class MainActivity extends Activity {
         final String bgSrc = prefs.getString(KEY_BG_SOURCE, "picsum");
         final String srcLabel = "unsplash".equals(bgSrc) ? "Unsplash API" : "Picsum (Unsplash)";
 
+        final boolean showWeather = prefs.getBoolean(KEY_SHOW_WEATHER, true);
         final String[] items = new String[] {
+                "Libera RAM adesso",
+                "Gestisci app nella Home (Mostra/Nascondi)",
+                "Meteo in alto: " + (showWeather ? "ON" : "OFF"),
                 "Intervallo sfondo: " + formatInterval(bgSec),
                 "Sorgente sfondo: " + srcLabel,
                 "Cambia sfondo adesso",
@@ -788,63 +819,218 @@ public class MainActivity extends Activity {
                 .setItems(items, (d, which) -> {
                     switch (which) {
                         case 0:
-                            showBgIntervalDialog();
+                            freeRamNow();
                             break;
                         case 1:
-                            showBgSourceDialog();
+                            showManageAppsDialog();
                             break;
                         case 2:
-                            fetchNextWallpaper(true);
+                            prefs.edit().putBoolean(KEY_SHOW_WEATHER, !showWeather).apply();
+                            if (weatherView != null) {
+                                weatherView.setVisibility(!showWeather ? View.VISIBLE : View.GONE);
+                            }
+                            if (!showWeather) loadWeatherAsync();
+                            Toast.makeText(MainActivity.this,
+                                    "Meteo: " + (!showWeather ? "attivo" : "nascosto"),
+                                    Toast.LENGTH_SHORT).show();
                             break;
                         case 3:
-                            showJellyfinConfigDialog();
+                            showBgIntervalDialog();
                             break;
                         case 4:
-                            showStremioManagerDialog();
+                            showBgSourceDialog();
                             break;
                         case 5:
-                            showM3uDialog();
+                            fetchNextWallpaper(true);
                             break;
                         case 6:
+                            showJellyfinConfigDialog();
+                            break;
+                        case 7:
+                            showStremioManagerDialog();
+                            break;
+                        case 8:
+                            showM3uDialog();
+                            break;
+                        case 9:
                             prefs.edit().putBoolean(KEY_SHOW_TECH, !showTech).apply();
                             Toast.makeText(MainActivity.this,
                                     "Info video/audio: " + (!showTech ? "attive" : "nascoste"),
                                     Toast.LENGTH_SHORT).show();
                             break;
-                        case 7:
+                        case 10:
                             showSystemStatusDialog();
                             break;
-                        case 8:
+                        case 11:
                             setContentView(buildUi());
                             scheduleWallpaper();
                             loadContinueWatchingAsync();
                             break;
-                        case 9:
+                        case 12:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.network.NetworkActivity");
                             break;
-                        case 10:
+                        case 13:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.display_sounds.DisplayAndSoundsActivity");
                             break;
-                        case 11:
+                        case 14:
                             openDirectSettings(
                                     "com.amazon.tv.settings.v2/.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity");
                             break;
-                        case 12:
+                        case 15:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.applications.ApplicationsActivity");
                             break;
-                        case 13:
+                        case 16:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.device.DeviceActivity");
                             break;
-                        case 14:
+                        case 17:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.accessibility.AccessibilityActivity");
                             break;
-                        case 15:
+                        case 18:
                             openAmazonHome();
                             break;
                     }
                 })
                 .setNegativeButton("Chiudi", null)
                 .show();
+    }
+
+    private void freeRamNow() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        long beforeMb = 0;
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            beforeMb = mi.availMem / (1024 * 1024);
+
+            // Kill background processes of non-essential user apps
+            List<AppItem> apps = loadInstalledApps();
+            for (AppItem item : apps) {
+                try {
+                    am.killBackgroundProcesses(item.pkg);
+                } catch (Exception ignored) {}
+            }
+            try {
+                am.killBackgroundProcesses("com.amazon.venezia");
+                am.killBackgroundProcesses("com.amazon.adep");
+            } catch (Exception ignored) {}
+        }
+        // Release our own wallpaper cache & suggest GC
+        releaseBgBitmap();
+        try {
+            java.io.File cacheDir = getCacheDir();
+            if (cacheDir != null && cacheDir.isDirectory()) {
+                java.io.File[] files = cacheDir.listFiles();
+                if (files != null) {
+                    for (java.io.File f : files) f.delete();
+                }
+            }
+        } catch (Exception ignored) {}
+        System.gc();
+
+        long afterMb = beforeMb;
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi2 = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi2);
+            afterMb = mi2.availMem / (1024 * 1024);
+        }
+        scheduleWallpaper();
+        Toast.makeText(this,
+                "RAM disponibile: " + afterMb + " MB (prima: " + beforeMb + " MB)",
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void showManageAppsDialog() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final List<AppItem> apps = loadInstalledApps();
+        final Set<String> hidden = new HashSet<>(prefs.getStringSet(KEY_USER_HIDDEN_APPS, new HashSet<String>()));
+        final String[] names = new String[apps.size()];
+        final boolean[] checked = new boolean[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            names[i] = apps.get(i).label;
+            checked[i] = !hidden.contains(apps.get(i).pkg);
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("App visibili nella Home")
+                .setMultiChoiceItems(names, checked, (d, which, isChecked) -> {
+                    checked[which] = isChecked;
+                })
+                .setPositiveButton("Salva", (d, w) -> {
+                    Set<String> nextHidden = new HashSet<>();
+                    for (int i = 0; i < apps.size(); i++) {
+                        if (!checked[i]) nextHidden.add(apps.get(i).pkg);
+                    }
+                    prefs.edit().putStringSet(KEY_USER_HIDDEN_APPS, nextHidden).apply();
+                    setContentView(buildUi());
+                    scheduleWallpaper();
+                    loadContinueWatchingAsync();
+                    Toast.makeText(MainActivity.this, "Griglia app aggiornata", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Annulla", null)
+                .show();
+    }
+
+    private void loadWeatherAsync() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_SHOW_WEATHER, true)) {
+            if (weatherView != null) weatherView.setVisibility(View.GONE);
+            return;
+        }
+        long lastTs = prefs.getLong(KEY_WEATHER_TS, 0L);
+        String cached = prefs.getString(KEY_WEATHER_TEXT, "");
+        if (!cached.isEmpty() && System.currentTimeMillis() - lastTs < 30L * 60L * 1000L) {
+            if (weatherView != null) {
+                weatherView.setText(cached);
+                weatherView.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String lat = prefs.getString(KEY_WEATHER_LAT, "");
+                    String lon = prefs.getString(KEY_WEATHER_LON, "");
+                    if (lat.isEmpty() || lon.isEmpty()) {
+                        String locJson = httpGetJson("https://ipapi.co/json/", null);
+                        JSONObject loc = new JSONObject(locJson);
+                        lat = String.valueOf(loc.getDouble("latitude"));
+                        lon = String.valueOf(loc.getDouble("longitude"));
+                        prefs.edit().putString(KEY_WEATHER_LAT, lat).putString(KEY_WEATHER_LON, lon).apply();
+                    }
+                    String wUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
+                            + "&longitude=" + lon + "&current_weather=true";
+                    JSONObject wJson = new JSONObject(httpGetJson(wUrl, null));
+                    JSONObject cw = wJson.getJSONObject("current_weather");
+                    long temp = Math.round(cw.getDouble("temperature"));
+                    int wcode = cw.getInt("weathercode");
+                    String icon = weatherIcon(wcode);
+                    final String text = "·  " + icon + " " + temp + "°C";
+                    prefs.edit()
+                            .putString(KEY_WEATHER_TEXT, text)
+                            .putLong(KEY_WEATHER_TS, System.currentTimeMillis())
+                            .apply();
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (weatherView != null && prefs.getBoolean(KEY_SHOW_WEATHER, true)) {
+                                weatherView.setText(text);
+                                weatherView.setVisibility(View.VISIBLE);
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    private String weatherIcon(int code) {
+        if (code == 0) return "☀";
+        if (code <= 3) return "⛅";
+        if (code <= 48) return "☁";
+        if (code <= 67 || (code >= 80 && code <= 82)) return "🌧";
+        if (code <= 77 || (code >= 85 && code <= 86)) return "❄";
+        return "⛈";
     }
 
     private void showStremioManagerDialog() {

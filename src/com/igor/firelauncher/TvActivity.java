@@ -9,7 +9,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -19,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -34,6 +37,7 @@ import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 
+import org.json.JSONArray;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserFactory;
 
@@ -46,9 +50,11 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -58,6 +64,7 @@ public class TvActivity extends Activity {
     private static final String EPG_URL = "https://iptv-epg.org/files/epg-it.xml.gz";
     private static final String KEY_LAST_CH_URL = "last_tv_channel_url";
     private static final String KEY_LAST_CH_INDEX = "last_tv_channel_index";
+    private static final String KEY_FAV_CHANNELS = "fav_tv_channels";
     private static final Pattern TVG_ID_PATTERN = Pattern.compile("tvg-id=\"([^\"]*)\"");
     private static final Pattern TVG_CHNO_PATTERN = Pattern.compile("tvg-chno=\"(\\d+)\"");
 
@@ -74,8 +81,9 @@ public class TvActivity extends Activity {
             this.chno = chno;
         }
 
-        String displayTitle() {
-            return chno > 0 ? (chno + ".  " + name) : name;
+        String displayTitle(boolean fav) {
+            String prefix = fav ? "★ " : "";
+            return chno > 0 ? (prefix + chno + ".  " + name) : (prefix + name);
         }
     }
 
@@ -83,11 +91,15 @@ public class TvActivity extends Activity {
         String title;
         String desc;
         String timeRange;
+        long startMs;
+        long stopMs;
 
-        ProgramInfo(String title, String desc, String timeRange) {
+        ProgramInfo(String title, String desc, String timeRange, long startMs, long stopMs) {
             this.title = title;
             this.desc = desc;
             this.timeRange = timeRange;
+            this.startMs = startMs;
+            this.stopMs = stopMs;
         }
     }
 
@@ -99,17 +111,27 @@ public class TvActivity extends Activity {
     private TextView osdTitle;
     private TextView osdTech;
     private TextView osdProgram;
+    private View osdProgTrack;
+    private View osdProgBar;
     private TextView osdDesc;
+    private TextView osdNext;
     private LinearLayout drawer;
+    private EditText searchInput;
     private ListView channelListView;
 
-    private final List<Channel> channels = new ArrayList<>();
+    private final List<Channel> allChannels = new ArrayList<>();
+    private final List<Channel> displayedChannels = new ArrayList<>();
     private final List<String> channelTitles = new ArrayList<>();
+    private final Set<String> favUrls = new HashSet<>();
+
     private final Map<String, ProgramInfo> epgNow = new HashMap<>();
+    private final Map<String, ProgramInfo> epgNext = new HashMap<>();
     private final Map<String, String> epgNameToId = new HashMap<>();
 
     private ArrayAdapter<String> adapter;
-    private int currentIndex = -1;
+    private Channel currentChannel = null;
+    private int currentDisplayedIndex = -1;
+    private String currentFilter = "";
     private String lastTechInfo = "";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -124,6 +146,7 @@ public class TvActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        loadFavs();
         setContentView(buildUi());
         initPlayer("Mozilla/5.0");
         loadPlaylist();
@@ -133,6 +156,27 @@ public class TvActivity extends Activity {
     private int dp(int v) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private void loadFavs() {
+        favUrls.clear();
+        try {
+            String raw = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_FAV_CHANNELS, "[]");
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String u = arr.optString(i, "");
+                if (!u.isEmpty()) favUrls.add(u);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void saveFavs() {
+        JSONArray arr = new JSONArray();
+        for (String u : favUrls) arr.put(u);
+        getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_FAV_CHANNELS, arr.toString()).apply();
     }
 
     private void initPlayer(String userAgent) {
@@ -248,6 +292,22 @@ public class TvActivity extends Activity {
         progLp.topMargin = dp(6);
         osdBanner.addView(osdProgram, progLp);
 
+        // Progress bar for current program
+        FrameLayout trackWrap = new FrameLayout(this);
+        LinearLayout.LayoutParams twLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        twLp.topMargin = dp(5);
+        twLp.bottomMargin = dp(4);
+        osdProgTrack = new View(this);
+        osdProgTrack.setBackgroundColor(Color.parseColor("#33FFFFFF"));
+        trackWrap.addView(osdProgTrack, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        osdProgBar = new View(this);
+        osdProgBar.setBackgroundColor(Color.parseColor("#38BDF8"));
+        trackWrap.addView(osdProgBar, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        trackWrap.setVisibility(View.GONE);
+        osdBanner.addView(trackWrap, twLp);
+
         osdDesc = new TextView(this);
         osdDesc.setTextColor(Color.parseColor("#94A3B8"));
         osdDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -255,16 +315,27 @@ public class TvActivity extends Activity {
         osdDesc.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        descLp.topMargin = dp(3);
+        descLp.topMargin = dp(2);
         osdBanner.addView(osdDesc, descLp);
+
+        osdNext = new TextView(this);
+        osdNext.setTextColor(Color.parseColor("#7DD3FC"));
+        osdNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        osdNext.setSingleLine(true);
+        osdNext.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextLp.topMargin = dp(4);
+        osdNext.setVisibility(View.GONE);
+        osdBanner.addView(osdNext, nextLp);
 
         // Channel list drawer on the left
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
         drawer.setBackgroundColor(Color.parseColor("#EE0A0E17"));
-        drawer.setPadding(dp(16), dp(20), dp(16), dp(20));
+        drawer.setPadding(dp(16), dp(18), dp(16), dp(16));
         FrameLayout.LayoutParams drLp = new FrameLayout.LayoutParams(
-                dp(320), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT);
+                dp(330), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT);
         root.addView(drawer, drLp);
 
         TextView title = new TextView(this);
@@ -272,8 +343,40 @@ public class TvActivity extends Activity {
         title.setTextColor(Color.parseColor("#60A5FA"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setPadding(dp(8), 0, dp(8), dp(12));
+        title.setPadding(dp(8), 0, dp(8), dp(4));
         drawer.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText("Tieni premuto OK per preferiti");
+        hint.setTextColor(Color.parseColor("#64748B"));
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        hint.setPadding(dp(8), 0, dp(8), dp(8));
+        drawer.addView(hint);
+
+        searchInput = new EditText(this);
+        searchInput.setHint("Cerca canale o numero...");
+        searchInput.setHintTextColor(Color.parseColor("#64748B"));
+        searchInput.setTextColor(Color.WHITE);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        searchInput.setSingleLine(true);
+        searchInput.setBackgroundResource(R.drawable.pill_selector);
+        searchInput.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.bottomMargin = dp(8);
+        drawer.addView(searchInput, sLp);
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                currentFilter = s != null ? s.toString().trim().toLowerCase(Locale.ROOT) : "";
+                rebuildChannelList();
+            }
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
 
         channelListView = new ListView(this);
         channelListView.setDivider(null);
@@ -283,10 +386,11 @@ public class TvActivity extends Activity {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextColor(Color.WHITE);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                String t = getItem(position);
+                tv.setTextColor(t != null && t.startsWith("★") ? Color.parseColor("#FDE047") : Color.WHITE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 tv.setSingleLine(true);
-                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                tv.setPadding(dp(12), dp(9), dp(12), dp(9));
                 return tv;
             }
         };
@@ -294,14 +398,60 @@ public class TvActivity extends Activity {
         channelListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                playChannel(position);
+                playDisplayedIndex(position);
                 drawer.setVisibility(View.GONE);
+            }
+        });
+        channelListView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= displayedChannels.size()) return false;
+                Channel ch = displayedChannels.get(position);
+                if (favUrls.contains(ch.url)) {
+                    favUrls.remove(ch.url);
+                    Toast.makeText(TvActivity.this, "Rimosso dai preferiti: " + ch.name, Toast.LENGTH_SHORT).show();
+                } else {
+                    favUrls.add(ch.url);
+                    Toast.makeText(TvActivity.this, "★ Aggiunto ai preferiti: " + ch.name, Toast.LENGTH_SHORT).show();
+                }
+                saveFavs();
+                rebuildChannelList();
+                return true;
             }
         });
         drawer.addView(channelListView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         return root;
+    }
+
+    private void rebuildChannelList() {
+        displayedChannels.clear();
+        channelTitles.clear();
+
+        List<Channel> favs = new ArrayList<>();
+        List<Channel> rest = new ArrayList<>();
+        for (Channel ch : allChannels) {
+            if (!currentFilter.isEmpty()) {
+                String hay = (ch.name + " " + (ch.chno > 0 ? ch.chno : "")).toLowerCase(Locale.ROOT);
+                if (!hay.contains(currentFilter)) continue;
+            }
+            if (favUrls.contains(ch.url)) favs.add(ch);
+            else rest.add(ch);
+        }
+
+        displayedChannels.addAll(favs);
+        displayedChannels.addAll(rest);
+
+        currentDisplayedIndex = -1;
+        for (int i = 0; i < displayedChannels.size(); i++) {
+            Channel ch = displayedChannels.get(i);
+            channelTitles.add(ch.displayTitle(favUrls.contains(ch.url)));
+            if (currentChannel != null && ch.url.equals(currentChannel.url)) {
+                currentDisplayedIndex = i;
+            }
+        }
+        adapter.notifyDataSetChanged();
     }
 
     private void updateTechInfo() {
@@ -341,7 +491,12 @@ public class TvActivity extends Activity {
             }
         }
         lastTechInfo = sb.toString();
-        if (osdTech != null) osdTech.setText(lastTechInfo);
+        SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        boolean showTech = prefs.getBoolean(MainActivity.KEY_SHOW_TECH, true);
+        if (osdTech != null) {
+            osdTech.setText(showTech ? lastTechInfo : "");
+            osdTech.setVisibility(showTech && !lastTechInfo.isEmpty() ? View.VISIBLE : View.GONE);
+        }
     }
 
     private String normalizeKey(String s) {
@@ -352,38 +507,52 @@ public class TvActivity extends Activity {
         return r;
     }
 
-    private ProgramInfo findCurrentProgram(Channel ch) {
+    private ProgramInfo lookupEpg(Map<String, ProgramInfo> map, Channel ch) {
         if (ch == null) return null;
         if (!ch.tvgId.isEmpty()) {
-            ProgramInfo p = epgNow.get(ch.tvgId.toLowerCase(Locale.ROOT));
+            ProgramInfo p = map.get(ch.tvgId.toLowerCase(Locale.ROOT));
             if (p != null) return p;
         }
         String norm = normalizeKey(ch.name);
         if (!norm.isEmpty()) {
             String mappedId = epgNameToId.get(norm);
             if (mappedId != null) {
-                ProgramInfo p = epgNow.get(mappedId);
+                ProgramInfo p = map.get(mappedId);
                 if (p != null) return p;
             }
-            ProgramInfo direct = epgNow.get(norm);
+            ProgramInfo direct = map.get(norm);
             if (direct != null) return direct;
         }
         return null;
     }
 
     private void showBanner(int durationMs) {
-        if (currentIndex < 0 || currentIndex >= channels.size()) return;
-        Channel ch = channels.get(currentIndex);
-        osdTitle.setText(ch.displayTitle());
+        if (currentChannel == null) return;
+        osdTitle.setText(currentChannel.displayTitle(favUrls.contains(currentChannel.url)));
         SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
         boolean showTech = prefs.getBoolean(MainActivity.KEY_SHOW_TECH, true);
         osdTech.setText(showTech ? lastTechInfo : "");
         osdTech.setVisibility(showTech && !lastTechInfo.isEmpty() ? View.VISIBLE : View.GONE);
 
-        ProgramInfo prog = findCurrentProgram(ch);
+        View trackWrap = (View) osdProgTrack.getParent();
+        ProgramInfo prog = lookupEpg(epgNow, currentChannel);
         if (prog != null) {
             osdProgram.setText(prog.timeRange + "  •  " + prog.title);
             osdProgram.setVisibility(View.VISIBLE);
+
+            long dur = prog.stopMs - prog.startMs;
+            if (dur > 0) {
+                long now = System.currentTimeMillis();
+                float frac = Math.max(0f, Math.min(1f, (float) (now - prog.startMs) / (float) dur));
+                trackWrap.setVisibility(View.VISIBLE);
+                int fullW = dp(656); // 700 - 44 padding
+                FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) osdProgBar.getLayoutParams();
+                blp.width = Math.max(dp(4), Math.round(fullW * frac));
+                osdProgBar.setLayoutParams(blp);
+            } else {
+                trackWrap.setVisibility(View.GONE);
+            }
+
             if (prog.desc != null && !prog.desc.isEmpty()) {
                 osdDesc.setText(prog.desc);
                 osdDesc.setVisibility(View.VISIBLE);
@@ -393,7 +562,16 @@ public class TvActivity extends Activity {
         } else {
             osdProgram.setText("Informazioni programma non disponibili");
             osdProgram.setVisibility(View.VISIBLE);
+            trackWrap.setVisibility(View.GONE);
             osdDesc.setVisibility(View.GONE);
+        }
+
+        ProgramInfo next = lookupEpg(epgNext, currentChannel);
+        if (next != null) {
+            osdNext.setText("A seguire: " + next.timeRange + "  •  " + next.title);
+            osdNext.setVisibility(View.VISIBLE);
+        } else {
+            osdNext.setVisibility(View.GONE);
         }
 
         osdBanner.setVisibility(View.VISIBLE);
@@ -420,7 +598,7 @@ public class TvActivity extends Activity {
                         conn = (HttpURLConnection) new URL(m3uUrl).openConnection();
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(12000);
-                        conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+                        conn.setRequestProperty("User-Agent", "LumaTV/1.5");
                         br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
                     }
                     String line;
@@ -468,14 +646,10 @@ public class TvActivity extends Activity {
                     @Override
                     public void run() {
                         loadingBar.setVisibility(View.GONE);
-                        channels.clear();
-                        channelTitles.clear();
-                        channels.addAll(parsed);
-                        for (int i = 0; i < channels.size(); i++) {
-                            channelTitles.add(channels.get(i).displayTitle());
-                        }
-                        adapter.notifyDataSetChanged();
-                        if (channels.isEmpty()) {
+                        allChannels.clear();
+                        allChannels.addAll(parsed);
+                        rebuildChannelList();
+                        if (displayedChannels.isEmpty()) {
                             Toast.makeText(TvActivity.this, "Nessun canale trovato nella lista", Toast.LENGTH_LONG).show();
                         } else {
                             SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
@@ -484,15 +658,15 @@ public class TvActivity extends Activity {
                             int startIdx = 0;
                             boolean hadSaved = false;
                             if (!savedUrl.isEmpty()) {
-                                for (int i = 0; i < channels.size(); i++) {
-                                    if (savedUrl.equals(channels.get(i).url)) {
+                                for (int i = 0; i < displayedChannels.size(); i++) {
+                                    if (savedUrl.equals(displayedChannels.get(i).url)) {
                                         startIdx = i;
                                         hadSaved = true;
                                         break;
                                     }
                                 }
                             }
-                            if (!hadSaved && savedIdx >= 0 && savedIdx < channels.size()) {
+                            if (!hadSaved && savedIdx >= 0 && savedIdx < displayedChannels.size()) {
                                 startIdx = savedIdx;
                                 hadSaved = true;
                             }
@@ -501,7 +675,7 @@ public class TvActivity extends Activity {
                             } else {
                                 channelListView.requestFocus();
                             }
-                            playChannel(startIdx);
+                            playDisplayedIndex(startIdx);
                         }
                     }
                 });
@@ -519,7 +693,7 @@ public class TvActivity extends Activity {
                     conn = (HttpURLConnection) new URL(EPG_URL).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    conn.setRequestProperty("User-Agent", "LumaTV/1.5");
                     is = new GZIPInputStream(conn.getInputStream());
 
                     XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
@@ -529,15 +703,17 @@ public class TvActivity extends Activity {
                     SimpleDateFormat xmlDf = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.ROOT);
                     SimpleDateFormat outDf = new SimpleDateFormat("HH:mm", Locale.ITALIAN);
                     long now = System.currentTimeMillis();
+                    long horizon = now + 6L * 3600L * 1000L;
 
-                    final Map<String, ProgramInfo> loadedPrograms = new HashMap<>();
+                    final Map<String, ProgramInfo> loadedNow = new HashMap<>();
+                    final Map<String, ProgramInfo> loadedNext = new HashMap<>();
                     final Map<String, String> loadedNames = new HashMap<>();
 
                     String curChId = null;
                     String curProgCh = null;
                     long curStart = 0;
                     long curStop = 0;
-                    boolean isNow = false;
+                    int mode = 0; // 0=skip, 1=now, 2=next
                     String curTitle = null;
                     String curDesc = null;
                     String curTag = null;
@@ -553,7 +729,7 @@ public class TvActivity extends Activity {
                                 String s = xpp.getAttributeValue(null, "start");
                                 String e = xpp.getAttributeValue(null, "stop");
                                 curProgCh = xpp.getAttributeValue(null, "channel");
-                                isNow = false;
+                                mode = 0;
                                 if (s != null && e != null && curProgCh != null) {
                                     try {
                                         Date ds = xmlDf.parse(s);
@@ -561,11 +737,18 @@ public class TvActivity extends Activity {
                                         if (ds != null && de != null) {
                                             curStart = ds.getTime();
                                             curStop = de.getTime();
+                                            curProgCh = curProgCh.toLowerCase(Locale.ROOT);
                                             if (curStart <= now && now < curStop) {
-                                                isNow = true;
-                                                curProgCh = curProgCh.toLowerCase(Locale.ROOT);
+                                                mode = 1;
                                                 curTitle = "";
                                                 curDesc = "";
+                                            } else if (curStart >= now && curStart < horizon) {
+                                                ProgramInfo existing = loadedNext.get(curProgCh);
+                                                if (existing == null || curStart < existing.startMs) {
+                                                    mode = 2;
+                                                    curTitle = "";
+                                                    curDesc = "";
+                                                }
                                             }
                                         }
                                     } catch (Exception ignored) {}
@@ -577,9 +760,9 @@ public class TvActivity extends Activity {
                                 if ("display-name".equals(curTag) && curChId != null) {
                                     String norm = normalizeKey(txt);
                                     if (!norm.isEmpty()) loadedNames.put(norm, curChId);
-                                } else if (isNow && "title".equals(curTag)) {
+                                } else if (mode != 0 && "title".equals(curTag)) {
                                     curTitle = txt.trim();
-                                } else if (isNow && "desc".equals(curTag)) {
+                                } else if (mode == 1 && "desc".equals(curTag)) {
                                     curDesc = txt.trim();
                                 }
                             }
@@ -588,11 +771,13 @@ public class TvActivity extends Activity {
                             if ("channel".equals(name)) {
                                 curChId = null;
                             } else if ("programme".equals(name)) {
-                                if (isNow && curProgCh != null && curTitle != null && !curTitle.isEmpty()) {
+                                if (mode != 0 && curProgCh != null && curTitle != null && !curTitle.isEmpty()) {
                                     String tr = outDf.format(new Date(curStart)) + "–" + outDf.format(new Date(curStop));
-                                    loadedPrograms.put(curProgCh, new ProgramInfo(curTitle, curDesc != null ? curDesc : "", tr));
+                                    ProgramInfo pi = new ProgramInfo(curTitle, curDesc != null ? curDesc : "", tr, curStart, curStop);
+                                    if (mode == 1) loadedNow.put(curProgCh, pi);
+                                    else loadedNext.put(curProgCh, pi);
                                 }
-                                isNow = false;
+                                mode = 0;
                                 curProgCh = null;
                             }
                             curTag = null;
@@ -606,9 +791,11 @@ public class TvActivity extends Activity {
                             epgNameToId.clear();
                             epgNameToId.putAll(loadedNames);
                             epgNow.clear();
-                            epgNow.putAll(loadedPrograms);
+                            epgNow.putAll(loadedNow);
+                            epgNext.clear();
+                            epgNext.putAll(loadedNext);
                             if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
-                                showBanner(4500);
+                                showBanner(5000);
                             }
                         }
                     });
@@ -621,15 +808,15 @@ public class TvActivity extends Activity {
         }).start();
     }
 
-    private void playChannel(int index) {
-        if (channels.isEmpty()) return;
-        if (index < 0) index = channels.size() - 1;
-        if (index >= channels.size()) index = 0;
-        currentIndex = index;
-        Channel ch = channels.get(index);
+    private void playDisplayedIndex(int index) {
+        if (displayedChannels.isEmpty()) return;
+        if (index < 0) index = displayedChannels.size() - 1;
+        if (index >= displayedChannels.size()) index = 0;
+        currentDisplayedIndex = index;
+        currentChannel = displayedChannels.get(index);
         getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_LAST_CH_URL, ch.url)
+                .putString(KEY_LAST_CH_URL, currentChannel.url)
                 .putInt(KEY_LAST_CH_INDEX, index)
                 .apply();
         lastTechInfo = "";
@@ -637,10 +824,10 @@ public class TvActivity extends Activity {
         showBanner(5500);
 
         String ua = "Mozilla/5.0";
-        Matcher uaMatcher = Pattern.compile("forceUserAgent=([^&]+)").matcher(ch.url);
+        Matcher uaMatcher = Pattern.compile("forceUserAgent=([^&]+)").matcher(currentChannel.url);
         if (uaMatcher.find()) {
             ua = uaMatcher.group(1);
-        } else if (ch.url.toLowerCase(Locale.ROOT).contains("rai.it")) {
+        } else if (currentChannel.url.toLowerCase(Locale.ROOT).contains("rai.it")) {
             ua = "rainet/4.0.5";
         }
         if (player == null) {
@@ -648,7 +835,7 @@ public class TvActivity extends Activity {
         } else if (httpFactory != null) {
             httpFactory.setUserAgent(ua);
         }
-        MediaItem item = MediaItem.fromUri(Uri.parse(ch.url));
+        MediaItem item = MediaItem.fromUri(Uri.parse(currentChannel.url));
         player.setMediaItem(item);
         player.prepare();
         player.setPlayWhenReady(true);
@@ -658,11 +845,11 @@ public class TvActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (drawer.getVisibility() == View.GONE) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
-                playChannel(currentIndex - 1);
+                playDisplayedIndex(currentDisplayedIndex - 1);
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
-                playChannel(currentIndex + 1);
+                playDisplayedIndex(currentDisplayedIndex + 1);
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_INFO) {
@@ -672,12 +859,12 @@ public class TvActivity extends Activity {
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                     || keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 drawer.setVisibility(View.VISIBLE);
-                if (currentIndex >= 0) channelListView.setSelection(currentIndex);
+                if (currentDisplayedIndex >= 0) channelListView.setSelection(currentDisplayedIndex);
                 channelListView.requestFocus();
                 return true;
             }
         } else {
-            if (keyCode == KeyEvent.KEYCODE_BACK && currentIndex >= 0) {
+            if (keyCode == KeyEvent.KEYCODE_BACK && currentChannel != null) {
                 drawer.setVisibility(View.GONE);
                 return true;
             }
@@ -695,8 +882,8 @@ public class TvActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (player == null && !channels.isEmpty() && currentIndex >= 0) {
-            playChannel(currentIndex);
+        if (player == null && currentChannel != null && currentDisplayedIndex >= 0) {
+            playDisplayedIndex(currentDisplayedIndex);
         }
     }
 }

@@ -1,85 +1,102 @@
+<div align="center">
+
 # LumaTV
 
-Launcher ultra-leggero per **Amazon Fire TV Stick** (testato su **Fire OS 7.7.1.8 / Android 9**, modello `AFTSS`) con **TV Live integrata (ExoPlayer 2.19.1)**, guida **EPG italiana**, sfondi dinamici e **Continua a guardare** per **Jellyfin** e **Stremio**.
+**Ultra-lightweight Fire TV Stick launcher + Live TV (ExoPlayer) + Jellyfin & Stremio Continue Watching**
 
-> **APK finale: ~2,2 MB** — zero pubblicità, zero servizi inutili in background.
+*No root • No Gradle • No ads • Only **2.2 MB***
+
+![APK Size](https://img.shields.io/badge/APK-2.2%20MB-2563EB?style=flat-square)
+![Platform](https://img.shields.io/badge/Fire%20OS%207-Android%209-0EA5E9?style=flat-square)
+![Build](https://img.shields.io/badge/Build-aapt2%20%2B%20d8%20(No%20Gradle)-10B981?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-slate?style=flat-square)
 
 ![LumaTV Home](screenshots/home.png?raw=true&v=2)
 
 ![LumaTV Live TV OSD](screenshots/tv-osd.png?raw=true&v=1)
 
+</div>
+
 ---
 
-## Compatibilità
+## Real-world Benchmark (Fire TV Stick `AFTSS` / 900 MB RAM)
 
-L'APK è compilato con `minSdkVersion 22` (Android 5.1) e `targetSdkVersion 28` (Android 9).
+| Metric | Stock Fire OS 7 | With LumaTV + Debloat | Improvement |
+|---|---:|---:|---:|
+| **Free storage (`/data`)** | 1.0 GB (79% used) | **2.6 GB (46% used)** | **+1.6 GB freed** |
+| **Available RAM** | ~243 MB | **~325+ MB** | **+80+ MB** |
+| **Disabled Amazon packages** | 1 | **63+** | Reversible via `restore.sh` |
+| **Launcher APK size** | — | **2.2 MB** | Includes ExoPlayer + EPG + IPTV |
 
-| Dispositivo / Sistema | Stato | Note |
+---
+
+## Features
+
+- **Clean TV-native Home screen**:
+  - Symmetric **6-column full-bleed `16:9` banner grid** (auto-populates with all installed apps and official Android TV banners; extra apps wrap cleanly to row 2+).
+  - Compact single-line header with **LumaTV** vector logo, clock, date and lightweight **weather** (`open-meteo.com`, no API key, refreshed every 30 min).
+  - **Dynamic wallpapers** (`RGB_565`, ~4 MB max, released in `onStop()`): works out of the box with **Picsum (Unsplash)** or optional **Unsplash API** with custom key & theme. Adjustable interval (`Off / 30s / 60s / 2m / 5m`).
+- **Built-in Live TV Player (ExoPlayer 2.19.1)**:
+  - Plays classic HLS MPEG-TS, **HLS v6 CMAF/fMP4**, **DASH `.mpd`**, and redirect-based streams (`forceUserAgent` + forced `APPLICATION_M3U8` MIME type).
+  - Ships with a deduplicated Italian DTT **LCN-ordered** playlist (`1 Rai 1`, `2 Rai 2`, ...), or paste any custom M3U/M3U8 URL.
+  - **Resumes the last watched channel** fullscreen on reopen + keeps screen awake (`FLAG_KEEP_SCREEN_ON`).
+  - **Favorites** (long-press `OK` to pin channels at the top in yellow) + **quick search** (`MENU` or `Right`).
+  - **Rich OSD banner**: video resolution, fps, audio codec/channels/language + streaming XMLTV **EPG** (current program, progress bar, short description, and **Next up**).
+- **Continue Watching**:
+  - **Jellyfin (`12.x`)**: authenticates with `Authorization: MediaBrowser Token="..."`, loads *Resume* + *NextUp* with 16:9 backdrops and progress bar, and **deep-links directly into the episode/movie** (`StartupActivity` + `ItemId`).
+  - **Stremio**: connect via `Email + Password` (exchanged once for `authKey` — password is **never stored**) or paste `authKey` directly to sync your library automatically.
+  - **Android TV `WatchNextPrograms`**: supported natively on standard Android TV / Google TV devices.
+- **LumaTV Settings & Optimization**:
+  - One-tap **Free RAM** (kills background processes, trims cache, releases wallpaper bitmap).
+  - **Manage visible apps** (show/hide any app from the Home grid).
+  - **Direct Fire TV settings shortcuts** (`Wi-Fi`, `Display & Sounds`, `Remote & Bluetooth`, `Apps`, `My Fire TV`, `Accessibility`) bypassing Amazon's launcher.
+  - Built-in **RAM & Storage** status popup and **Open Amazon Home (5 min)** fallback.
+- **Rootless Fire OS 7 integration**:
+  - `BootReceiver` launches LumaTV automatically on boot.
+  - `HomeInterceptorService` (Accessibility) covers Amazon's Home with a dark `LumaTV` splash during Android 9's 5 s `APP_SWITCH_DELAY_TIME` and snaps back to LumaTV (long-press Home still opens Quick Settings).
+  - Remote remapping on Fire TV Stick Lite: **TV** button → Live TV, **Mic** button (when Alexa is disabled) → instant jump to LumaTV Home.
+
+---
+
+## Compatibility
+
+Compiled with `minSdkVersion 22` (Android 5.1) and `targetSdkVersion 28` (Android 9).
+
+| Device / OS | Status | Notes |
 |---|---|---|
-| **Fire TV Stick HD / Lite 1ª gen (`AFTSS` / `sheldon`) — Fire OS 7.7.1.8** | Testato | Tutte le funzioni verificate |
-| **Altre Fire TV con Fire OS 7 (Android 9)** *(Stick 3ª gen, 4K Max 1ª gen, Cube 2ª gen, TV Fire OS 7)* | Atteso compatibile *(non testato)* | Stessa piattaforma OS/Settings/Accessibilità |
-| **Fire OS 6 (Android 7.1)** *(es. Stick 4K 1ª gen)* | Parziale *(non testato)* | App e ExoPlayer ok; alcuni pacchetti debloat/`appops` possono variare |
-| **Fire OS 5 (Android 5.1)** | Parziale *(non testato)* | APK installabile, ma mancano le scorciatoie `com.amazon.tv.settings.v2` |
-| **Fire OS 8 (Android 11+)** | Da verificare | Restrizioni più rigide su boot, Accessibilità e debloat |
-| **Android TV / Google TV** *(non Fire OS)* | Parziale *(non testato)* | Launcher/TV ok (usa anche `WatchNextPrograms`); **non** eseguire `install.sh` |
-| **Fire TV con Vega OS** | Non compatibile | Sistema non Android (non supporta APK) |
+| **Fire TV Stick HD / Lite 1st gen (`AFTSS` / `sheldon`) — Fire OS 7.7.1.8** | Tested | All features verified |
+| **Other Fire OS 7 devices (Android 9)** *(Stick 3rd gen, 4K Max 1st gen, Cube 2nd gen)* | Expected compatible *(untested)* | Same OS/Settings/Accessibility stack |
+| **Fire OS 6 (Android 7.1)** *(e.g. Stick 4K 1st gen)* | Partial *(untested)* | App & ExoPlayer work; some debloat/`appops` commands may differ |
+| **Fire OS 5 (Android 5.1)** | Partial *(untested)* | APK installs; `com.amazon.tv.settings.v2` shortcuts differ |
+| **Fire OS 8 (Android 11+)** | Untested | Stricter restrictions on boot, Accessibility & debloat |
+| **Android TV / Google TV** *(non-Fire OS)* | Partial *(untested)* | Install `luma-tv.apk` only (uses `WatchNextPrograms`); **do not** run `install.sh` |
+| **Fire TV with Vega OS** | Not compatible | Non-Android OS (no APK support) |
 
 ---
 
-## Funzionalità principali
+## Quick Install (no build required)
 
-- **Home pulita in stile TV moderna**:
-  - Griglia simmetrica a **6 colonne** con banner ufficiali Android TV full-bleed `16:9` (le app extra vanno automaticamente in 2ª riga).
-  - Si riempie automaticamente con **tutte le app installate** sulla Fire Stick.
-  - Logo **LumaTV**, orologio e data compatti su una sola riga.
-- **Sfondi dinamici ultra-leggeri (`RGB_565`, ~4 MB)**:
-  - **Picsum (foto Unsplash)** attivo subito senza API key.
-  - Supporto opzionale **Unsplash API** (con propria Access Key e tema personalizzato).
-  - Intervallo regolabile (`Off / 30s / 60s / 2 min / 5 min`) e rilascio automatico della RAM quando esci dalla Home.
-- **TV Live integrata (ExoPlayer 2.19.1)**:
-  - Supporta HLS MPEG-TS, **HLS v6 CMAF/fMP4** (Discovery, Real Time, Nove, Giallo, DMAX, ecc.), **DASH `.mpd`** e `User-Agent` automatico (`forceUserAgent=...` per canali Rai).
-  - Lista italiana integrata **ordinata secondo numerazione LCN digitale terrestre** (`1 Rai 1`, `2 Rai 2`, ...), personalizzabile con qualsiasi URL M3U/M3U8.
-  - **Riprende automaticamente dall'ultimo canale guardato** a schermo intero.
-  - **Banner OSD** con risoluzione video, fps, codec audio/lingua + **EPG XMLTV** (titolo, orario e breve descrizione del programma in onda).
-- **Continua a guardare**:
-  - **Jellyfin** (`12.x` via `Authorization: MediaBrowser Token="..."`): legge *Resume* e *NextUp*, mostra barra di avanzamento e apre **direttamente l'episodio/film** (`StartupActivity` + `ItemId`).
-  - **Stremio** (`api.strem.io`): inserisci Email+Password (solo per ottenere `authKey` — la password **non** viene salvata) oppure `authKey` per sincronizzare automaticamente film e serie in sospeso.
-  - Supporto nativo Android TV `WatchNextPrograms` (su box Android TV/Google TV standard).
-- **Menu Impostazioni LumaTV**:
-  - Collegamenti **diretti** a `Wi-Fi e Rete`, `Schermo e Audio`, `Telecomando e Bluetooth`, `Applicazioni`, `La mia Fire TV`, `Accessibilità` (senza passare dal launcher Amazon).
-  - Monitor **Stato RAM e Spazio**, gestione liste M3U, sfondi, Jellyfin, Stremio e opzione **Apri Home Amazon (5 min)**.
-- **Integrazione Fire OS 7 (senza root)**:
-  - `BootReceiver`: avvia LumaTV automaticamente al boot.
-  - `HomeInterceptorService` (Accessibilità): intercetta `HomeActivity_vNext` con schermata scura anti-flash (`LumaTV`) durante il ritardo nativo di 5 s di Android 9; pressione lunga su Home continua ad aprire le Impostazioni rapide Fire TV.
-  - Rimappatura tasti telecomando Fire TV Stick Lite: tasto **TV** → apre **TV Live**, tasto **Microfono** (se Alexa è disabilitata) → torna istantaneamente alla Home di **LumaTV**.
-
----
-
-## Installazione rapida (senza compilare)
-
-1. Scarica dalla pagina **Releases** `luma-tv.apk` insieme a `install.sh` (Linux/macOS) oppure `install.bat` (Windows).
-2. Sulla Fire Stick attiva **Debug ADB** (*Impostazioni → La mia Fire TV → Opzioni sviluppatore*).
-3. Esegui lo script e segui le istruzioni a schermo (ti chiederà IP della Fire Stick e quali blocchi Amazon disabilitare):
+1. Download `luma-tv.apk` from **Releases** together with `install.sh` (Linux/macOS) or `install.bat` (Windows).
+2. Enable **ADB Debugging** on your Fire Stick (*Settings → My Fire TV → Developer Options*).
+3. Run the installer:
    - **Linux / macOS**:
      ```bash
      chmod +x install.sh
      ./install.sh
      ```
-   - **Windows**: doppio clic su `install.bat`.
+   - **Windows**: double-click `install.bat`.
 
-Per ripristinare tutto allo stato originale:
+To revert all disabled Amazon packages and Accessibility:
 ```bash
 chmod +x restore.sh
 ./restore.sh
 ```
 
-> **Nota sulla firma dell'APK**: se compili con `./build.sh` verrà generata una tua `debug.keystore` locale; in caso di aggiornamento da un APK firmato con un'altra chiave, disinstalla prima la versione precedente con `adb uninstall com.igor.firelauncher`.
-
 ---
 
-## Compilazione da sorgenti
+## Build from Source (no Gradle!)
 
-Requisiti: **Java JDK**, **Python 3** e **Android SDK** (`build-tools` + `platforms`, nessun Gradle richiesto).
+Requires **Java JDK**, **Python 3**, and **Android SDK** (`build-tools` + `platforms`).
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
@@ -87,21 +104,41 @@ chmod +x build.sh
 ./build.sh
 ```
 
-Lo script scarica automaticamente le librerie minime di **ExoPlayer 2.19.1** e genera `dist/luma-tv.apk`.
+`build.sh` downloads the minimal **ExoPlayer 2.19.1** JARs automatically and outputs `dist/luma-tv.apk`.
 
 ---
 
-## Configurazione dopo l'installazione
+<details>
+<summary><b>🇮🇹 Versione Italiana (clicca per espandere)</b></summary>
 
-Apri **Impostazioni** in alto a destra su LumaTV per configurare:
-- **Sfondi dinamici** (intervallo, sorgente `Picsum` o `Unsplash API` con chiave e tema)
-- **Continua a guardare (Jellyfin)**: URL server + API Key (nessuna credenziale è inclusa nel codice!)
-- **Continua a guardare (Stremio)**: Email + Password (scambiata per `authKey`, mai memorizzata) oppure `authKey`
-- **Lista TV M3U**: usa `builtin://italy` per la lista LCN integrata oppure inserisci il tuo URL HTTP/HTTPS
+### Cos'è LumaTV
+Launcher ultra-leggero (**`2,2 MB`**, senza root e senza Gradle) per **Amazon Fire TV Stick** con **TV Live integrata (ExoPlayer 2.19.1)**, guida **EPG italiana**, sfondi dinamici **Picsum/Unsplash**, meteo e **Continua a guardare** per **Jellyfin** e **Stremio**.
+
+### Risultati reali su Fire TV Stick (`AFTSS` / 900 MB RAM)
+- **Spazio libero (`/data`)**: da **`1,0 GB`** (79% usato) → **`2,6 GB`** (46% usato) — **`+1,6 GB` recuperati**.
+- **RAM disponibile**: da **`~243 MB`** → **`~325+ MB`**.
+- **Pacchetti Amazon disabilitati**: **`63+`** *(tutti reversibili con `restore.sh`)*.
+
+### Installazione rapida
+1. Scarica `luma-tv.apk` dalla pagina **Releases** insieme a `install.sh` (Linux/macOS) o `install.bat` (Windows).
+2. Attiva **Debug ADB** sulla Fire Stick (*Impostazioni → La mia Fire TV → Opzioni sviluppatore*).
+3. Esegui `./install.sh` (o doppio clic su `install.bat`) e inserisci l'IP della Fire Stick.
+
+### Controlli TV Live
+- **Su / Giù**: zapping tra i canali (dopo la ricerca il filtro si azzera da solo così Su/Giù scorre l'intera lista).
+- **Destra / Info**: mostra il banner OSD (risoluzione, fps, audio, EPG e *A seguire*).
+- **OK / Sinistra**: apre la lista canali sul canale corrente.
+- **MENU / Cerca**: apre la lista con focus già nella ricerca (anche da lista aperta).
+- **Tieni premuto OK** su un canale: aggiungi/rimuovi dai **Preferiti (`★`)**.
+
+### Configurazione dopo l'installazione
+Apri **Impostazioni** in alto a destra su LumaTV per configurare: sfondi dinamici, **Jellyfin** (URL server + API Key), **Stremio** (Email+Password usate una sola volta per ottenere `authKey`, mai salvate), lista M3U, meteo, visibilità app e **Libera RAM**.
+
+</details>
 
 ---
 
 ## Disclaimer
 
-- LumaTV **non ospita né trasmette** contenuti protetti da copyright: funge esclusivamente da launcher e player per flussi gratuiti/pubblici o playlist M3U inserite dall'utente.
-- Tutto il debloat eseguito da `install.sh` / `install.bat` usa `pm disable-user --user 0` ed è reversibile con `restore.sh`.
+- LumaTV does **not** host or distribute copyrighted content. It is solely a launcher and media player for free/public streams or user-provided playlists.
+- All debloating performed by `install.sh` / `install.bat` uses `pm disable-user --user 0` and is completely reversible via `restore.sh`.

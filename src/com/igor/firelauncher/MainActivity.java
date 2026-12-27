@@ -55,6 +55,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
@@ -100,8 +102,11 @@ public class MainActivity extends Activity {
     private LinearLayout continueSection;
     private LinearLayout continueRow;
     private Bitmap currentBgBitmap = null;
+    private final List<Bitmap> thumbBitmaps = new ArrayList<>();
+    private final ExecutorService ioPool = Executors.newFixedThreadPool(2);
     private volatile boolean isBgFetching = false;
     private volatile boolean isActive = false;
+    private int cwGeneration = 0;
 
     private static class WatchItem {
         String title;
@@ -196,13 +201,44 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        // Release wallpaper bitmap when leaving home so apps/TV get 100% of RAM
+        // Release wallpaper and thumbnails when leaving home so apps/TV get maximum RAM
         releaseBgBitmap();
+        releaseThumbBitmaps();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            releaseBgBitmap();
+            releaseThumbBitmaps();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        releaseBgBitmap();
+        releaseThumbBitmaps();
+        ioPool.shutdownNow();
     }
 
     @Override
     public void onBackPressed() {
         // Keep home launcher open
+    }
+
+    private void releaseThumbBitmaps() {
+        cwGeneration++;
+        if (continueRow != null) {
+            continueRow.removeAllViews();
+        }
+        for (Bitmap b : thumbBitmaps) {
+            if (b != null && !b.isRecycled()) {
+                b.recycle();
+            }
+        }
+        thumbBitmaps.clear();
     }
 
     private void releaseBgBitmap() {
@@ -244,11 +280,11 @@ public class MainActivity extends Activity {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int rawW = Math.max(dm.widthPixels, dm.heightPixels);
         int rawH = Math.min(dm.widthPixels, dm.heightPixels);
-        // Cap at 1920x1080 for low RAM usage on Fire Stick
-        final int w = Math.min(rawW > 0 ? rawW : 1280, 1920);
-        final int h = Math.min(rawH > 0 ? rawH : 720, 1080);
+        // Cap at 1280x720 RGB_565 (~1.8 MB RAM, ~55% less GPU memory than 1080p behind scrim)
+        final int w = Math.min(rawW > 0 ? rawW : 1280, 1280);
+        final int h = Math.min(rawH > 0 ? rawH : 720, 720);
 
-        new Thread(new Runnable() {
+        ioPool.execute(new Runnable() {
             @Override
             public void run() {
                 Bitmap decoded = null;
@@ -336,7 +372,7 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }).start();
+        });
     }
 
     private int dp(int v) {
@@ -666,21 +702,6 @@ public class MainActivity extends Activity {
         return Color.parseColor("#111827");
     }
 
-    private View makeTvCard() {
-        return makeFullBleedTile(
-                getResources().getDrawable(R.drawable.banner_tv, getTheme()),
-                null,
-                "TV Live",
-                dp(142),
-                dp(82),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startActivity(new Intent(MainActivity.this, TvActivity.class));
-                    }
-                });
-    }
-
     private View makeBannerTile(final AppItem item, int w, int h) {
         return makeFullBleedTile(
                 item.banner,
@@ -914,8 +935,9 @@ public class MainActivity extends Activity {
                 am.killBackgroundProcesses("com.amazon.adep");
             } catch (Exception ignored) {}
         }
-        // Release our own wallpaper cache & suggest GC
+        // Release our own wallpaper & thumbnail cache & suggest GC
         releaseBgBitmap();
+        releaseThumbBitmaps();
         try {
             java.io.File cacheDir = getCacheDir();
             if (cacheDir != null && cacheDir.isDirectory()) {
@@ -985,7 +1007,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        new Thread(new Runnable() {
+        ioPool.execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -1021,7 +1043,7 @@ public class MainActivity extends Activity {
                     });
                 } catch (Exception ignored) {}
             }
-        }).start();
+        });
     }
 
     private String weatherIcon(int code) {
@@ -1205,8 +1227,9 @@ public class MainActivity extends Activity {
         final String jfUrl = prefs.getString(KEY_JF_URL, DEFAULT_JF_URL).trim();
         final String jfToken = prefs.getString(KEY_JF_TOKEN, DEFAULT_JF_TOKEN).trim();
         final String jfUserPref = prefs.getString(KEY_JF_USER, DEFAULT_JF_USER).trim();
+        final int gen = ++cwGeneration;
 
-        new Thread(new Runnable() {
+        ioPool.execute(new Runnable() {
             @Override
             public void run() {
                 final List<WatchItem> items = new ArrayList<>();
@@ -1337,11 +1360,12 @@ public class MainActivity extends Activity {
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
-                        renderContinueWatching(items, jfToken);
+                        if (gen != cwGeneration || !isActive) return;
+                        renderContinueWatching(items, jfUrl, jfToken, gen);
                     }
                 });
             }
-        }).start();
+        });
     }
 
     private String httpGetJson(String urlStr, String jfToken) throws Exception {
@@ -1391,17 +1415,21 @@ public class MainActivity extends Activity {
                 }
                 String parentBackdrop = it.optString("ParentBackdropItemId", "");
                 String img = !parentBackdrop.isEmpty()
-                        ? baseUrl + "/Items/" + parentBackdrop + "/Images/Backdrop/0?maxWidth=480"
-                        : baseUrl + "/Items/" + id + "/Images/Primary?maxWidth=480";
+                        ? baseUrl + "/Items/" + parentBackdrop + "/Images/Backdrop/0?maxWidth=360&quality=80"
+                        : baseUrl + "/Items/" + id + "/Images/Primary?maxWidth=360&quality=80";
                 out.add(new WatchItem(title, sub, img, pct, "org.jellyfin.androidtv", id, null));
             }
         } catch (Exception ignored) {
         }
     }
 
-    private void renderContinueWatching(List<WatchItem> items, String jfToken) {
+    private void renderContinueWatching(List<WatchItem> items, String jfUrl, String jfToken, int gen) {
         if (continueSection == null || continueRow == null)
             return;
+        for (Bitmap b : thumbBitmaps) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        thumbBitmaps.clear();
         continueRow.removeAllViews();
         if (items.isEmpty()) {
             continueSection.setVisibility(View.GONE);
@@ -1491,49 +1519,70 @@ public class MainActivity extends Activity {
             continueRow.addView(wrap);
 
             if (item.imageUrl != null && !item.imageUrl.isEmpty()) {
-                loadThumbAsync(item.imageUrl, iv, jfToken);
+                loadThumbAsync(item.imageUrl, iv, jfUrl, jfToken, gen);
             }
         }
     }
 
-    private void loadThumbAsync(final String imgUrl, final ImageView iv, final String jfToken) {
-        new Thread(new Runnable() {
+    private void loadThumbAsync(final String imgUrl, final ImageView iv,
+            final String jfUrl, final String jfToken, final int gen) {
+        ioPool.execute(new Runnable() {
             @Override
             public void run() {
+                if (gen != cwGeneration || !isActive) return;
+                HttpURLConnection conn = null;
                 try {
                     InputStream is;
-                    HttpURLConnection conn = null;
                     if (imgUrl.startsWith("http")) {
                         conn = (HttpURLConnection) new URL(imgUrl).openConnection();
                         conn.setConnectTimeout(6000);
                         conn.setReadTimeout(8000);
-                        if (jfToken != null && !jfToken.isEmpty() && imgUrl.startsWith("http://192.168.")) {
+                        if (jfToken != null && !jfToken.isEmpty()
+                                && jfUrl != null && !jfUrl.isEmpty() && imgUrl.startsWith(jfUrl)) {
                             conn.setRequestProperty("Authorization", "MediaBrowser Token=\"" + jfToken + "\"");
                         }
                         is = conn.getInputStream();
                     } else {
                         is = getContentResolver().openInputStream(android.net.Uri.parse(imgUrl));
                     }
-                    if (is == null)
-                        return;
+                    if (is == null) return;
+                    // Read bytes once to calculate optimal inSampleSize (~360px wide max)
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+                    is.close();
+                    byte[] data = baos.toByteArray();
+
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                    int sample = 1;
+                    while (bounds.outWidth / (sample * 2) >= 360) sample *= 2;
+
                     BitmapFactory.Options opts = new BitmapFactory.Options();
                     opts.inPreferredConfig = Bitmap.Config.RGB_565;
-                    final Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
-                    is.close();
-                    if (conn != null)
-                        conn.disconnect();
+                    opts.inSampleSize = sample;
+                    final Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
                     if (bmp != null) {
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
+                                if (gen != cwGeneration || !isActive) {
+                                    bmp.recycle();
+                                    return;
+                                }
+                                thumbBitmaps.add(bmp);
                                 iv.setImageBitmap(bmp);
                             }
                         });
                     }
                 } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
             }
-        }).start();
+        });
     }
 
     private void openWatchItem(WatchItem item) {

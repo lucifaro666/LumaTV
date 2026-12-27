@@ -10,9 +10,14 @@ echo "==> Disattivazione servizio Accessibilita' LumaTV..."
 adb -s "${IP}:5555" shell settings delete secure enabled_accessibility_services >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put secure accessibility_enabled 0 >/dev/null 2>&1 || true
 
-echo "==> Ripristino permessi background launcher Amazon..."
-adb -s "${IP}:5555" shell cmd appops set com.amazon.tv.launcher RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
-adb -s "${IP}:5555" shell cmd appops set com.amazon.tv.launcher RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
+echo "==> Ripristino permessi background e animazioni..."
+for pkg in com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep; do
+  adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
+done
+adb -s "${IP}:5555" shell settings put global window_animation_scale 1.0 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global transition_animation_scale 1.0 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global animator_duration_scale 1.0 >/dev/null 2>&1 || true
 
 echo "==> Riattivazione di tutti i pacchetti Amazon disabilitati..."
 for pkg in $(adb -s "${IP}:5555" shell pm list packages -d | sed 's/package://g' | tr -d '\r'); do

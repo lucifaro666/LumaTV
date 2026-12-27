@@ -106,13 +106,19 @@ if [[ "$DO_ALEXA" =~ ^[sSyY]$ ]]; then
   done
 fi
 
-echo "==> Limitazione in background del launcher Amazon..."
-adb -s "${IP}:5555" shell cmd appops set com.amazon.tv.launcher RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
-adb -s "${IP}:5555" shell cmd appops set com.amazon.tv.launcher RUN_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+echo "==> Limitazione in background del launcher Amazon e ottimizzazione animazioni..."
+for pkg in com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep; do
+  adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+done
+adb -s "${IP}:5555" shell settings put global window_animation_scale 0.5 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global transition_animation_scale 0.5 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global animator_duration_scale 0.5 >/dev/null 2>&1 || true
 
 if [ -f "$APK" ]; then
   echo "==> Installazione di $APK..."
   adb -s "${IP}:5555" install -r "$APK"
+  adb -s "${IP}:5555" shell cmd package compile -m speed-profile -f com.igor.firelauncher >/dev/null 2>&1 || true
   echo "==> Attivazione servizio Accessibilita' LumaTV..."
   adb -s "${IP}:5555" shell settings delete secure enabled_accessibility_services >/dev/null 2>&1 || true
   sleep 0.5

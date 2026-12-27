@@ -100,13 +100,19 @@ if /i "%DO_ALEXA%"=="s" (
   ) do adb -s %IP%:5555 shell pm disable-user --user 0 %%p >nul 2>&1
 )
 
-echo ==^> Limitazione in background del launcher Amazon...
-adb -s %IP%:5555 shell cmd appops set com.amazon.tv.launcher RUN_ANY_IN_BACKGROUND ignore >nul 2>&1
-adb -s %IP%:5555 shell cmd appops set com.amazon.tv.launcher RUN_IN_BACKGROUND ignore >nul 2>&1
+echo ==^> Limitazione in background Amazon e ottimizzazione animazioni...
+for %%p in (com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep) do (
+  adb -s %IP%:5555 shell cmd appops set %%p RUN_ANY_IN_BACKGROUND ignore >nul 2>&1
+  adb -s %IP%:5555 shell cmd appops set %%p RUN_IN_BACKGROUND ignore >nul 2>&1
+)
+adb -s %IP%:5555 shell settings put global window_animation_scale 0.5 >nul 2>&1
+adb -s %IP%:5555 shell settings put global transition_animation_scale 0.5 >nul 2>&1
+adb -s %IP%:5555 shell settings put global animator_duration_scale 0.5 >nul 2>&1
 
 if exist "%APK%" (
   echo ==^> Installazione di %APK%...
   adb -s %IP%:5555 install -r "%APK%"
+  adb -s %IP%:5555 shell cmd package compile -m speed-profile -f com.igor.firelauncher >nul 2>&1
   adb -s %IP%:5555 shell settings delete secure enabled_accessibility_services >nul 2>&1
   timeout /t 1 >nul
   adb -s %IP%:5555 shell settings put secure enabled_accessibility_services com.igor.firelauncher/com.igor.firelauncher.HomeInterceptorService

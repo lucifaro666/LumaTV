@@ -61,7 +61,7 @@ PY
 fi
 
 # 2. Prepara cartelle
-rm -rf "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/unaligned.apk" "$OUT/aligned.apk" "$OUT/classes.jar"
+rm -rf "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/unaligned.apk" "$OUT/aligned.apk" "$OUT/classes.jar" "$OUT/aapt_rules.pro"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$DIST"
 
 CP="$AJ"
@@ -74,6 +74,7 @@ done
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$AJ" \
   --manifest "$ROOT/AndroidManifest.xml" \
   --java "$OUT/gen" \
+  --proguard "$OUT/aapt_rules.pro" \
   "$OUT/res.zip" \
   --auto-add-overlay
 
@@ -85,9 +86,21 @@ javac --release 8 -cp "$CP" -d "$OUT/classes" \
   "$ROOT/src/com/igor/firelauncher/BootReceiver.java" \
   "$ROOT/src/com/igor/firelauncher/HomeInterceptorService.java"
 
-# 5. Dex
+# 5. R8 shrinking & optimization (falls back to d8 if R8 is unavailable)
 jar cf "$OUT/classes.jar" -C "$OUT/classes" .
-"$BT/d8" --lib "$AJ" --min-api 22 --output "$OUT/dex" "$OUT/classes.jar" "$LIBS"/*.jar
+if [ -f "$BT/lib/d8.jar" ] && [ -f "$ROOT/proguard-rules.pro" ]; then
+  echo "Ottimizzazione bytecode con R8..."
+  java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
+    --release \
+    --min-api 22 \
+    --lib "$AJ" \
+    --pg-conf "$ROOT/proguard-rules.pro" \
+    --pg-conf "$OUT/aapt_rules.pro" \
+    --output "$OUT/dex" \
+    "$OUT/classes.jar" "$LIBS"/*.jar
+else
+  "$BT/d8" --lib "$AJ" --min-api 22 --output "$OUT/dex" "$OUT/classes.jar" "$LIBS"/*.jar
+fi
 
 # 6. Pacchettizza APK
 python3 - "$OUT/base.apk" "$OUT/unaligned.apk" "$OUT/dex" <<'PY'

@@ -29,12 +29,14 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
+import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 import com.google.android.exoplayer2.util.MimeTypes;
 
@@ -68,6 +70,13 @@ public class TvActivity extends Activity {
     private static final String KEY_FAV_CHANNELS = "fav_tv_channels";
     private static final Pattern TVG_ID_PATTERN = Pattern.compile("tvg-id=\"([^\"]*)\"");
     private static final Pattern TVG_CHNO_PATTERN = Pattern.compile("tvg-chno=\"(\\d+)\"");
+    private static final Pattern FORCE_UA_PATTERN = Pattern.compile("forceUserAgent=([^&]+)");
+
+    // Static in-memory EPG cache (20 min TTL) so reopening Live TV avoids re-downloading XMLTV
+    private static final Map<String, ProgramInfo> CACHED_EPG_NOW = new HashMap<>();
+    private static final Map<String, ProgramInfo> CACHED_EPG_NEXT = new HashMap<>();
+    private static final Map<String, String> CACHED_EPG_NAMES = new HashMap<>();
+    private static volatile long epgLoadedAtMs = 0L;
 
     private static class Channel {
         String name;
@@ -188,7 +197,19 @@ public class TvActivity extends Activity {
                 .setConnectTimeoutMs(10000)
                 .setReadTimeoutMs(12000);
 
+        // Low-RAM, fast-zapping LoadControl for Live TV on 900 MB Fire Stick (8 MB cap, 2.5s..12s buffer)
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2500, 12000, 1200, 2500)
+                .setTargetBufferBytes(8 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build();
+
+        DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+        trackSelector.setParameters(trackSelector.buildUponParameters().setMaxVideoSize(1920, 1080));
+
         player = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setTrackSelector(trackSelector)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
                 .build();
         player.setVideoSurfaceView(surfaceView);
@@ -700,6 +721,19 @@ public class TvActivity extends Activity {
     }
 
     private void loadEpgAsync() {
+        long nowCheck = System.currentTimeMillis();
+        if (!CACHED_EPG_NOW.isEmpty() && nowCheck - epgLoadedAtMs < 20L * 60L * 1000L) {
+            epgNameToId.clear();
+            epgNameToId.putAll(CACHED_EPG_NAMES);
+            epgNow.clear();
+            epgNow.putAll(CACHED_EPG_NOW);
+            epgNext.clear();
+            epgNext.putAll(CACHED_EPG_NEXT);
+            if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
+                showBanner(5000);
+            }
+            return;
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -804,6 +838,14 @@ public class TvActivity extends Activity {
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
+                            CACHED_EPG_NAMES.clear();
+                            CACHED_EPG_NAMES.putAll(loadedNames);
+                            CACHED_EPG_NOW.clear();
+                            CACHED_EPG_NOW.putAll(loadedNow);
+                            CACHED_EPG_NEXT.clear();
+                            CACHED_EPG_NEXT.putAll(loadedNext);
+                            epgLoadedAtMs = System.currentTimeMillis();
+
                             epgNameToId.clear();
                             epgNameToId.putAll(loadedNames);
                             epgNow.clear();
@@ -840,7 +882,7 @@ public class TvActivity extends Activity {
         showBanner(5500);
 
         String ua = "Mozilla/5.0";
-        Matcher uaMatcher = Pattern.compile("forceUserAgent=([^&]+)").matcher(currentChannel.url);
+        Matcher uaMatcher = FORCE_UA_PATTERN.matcher(currentChannel.url);
         if (uaMatcher.find()) {
             ua = uaMatcher.group(1);
         } else if (currentChannel.url.toLowerCase(Locale.ROOT).contains("rai.it")) {
@@ -916,6 +958,17 @@ public class TvActivity extends Activity {
         super.onResume();
         if (player == null && currentChannel != null && currentDisplayedIndex >= 0) {
             playDisplayedIndex(currentDisplayedIndex);
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+            CACHED_EPG_NOW.clear();
+            CACHED_EPG_NEXT.clear();
+            CACHED_EPG_NAMES.clear();
+            epgLoadedAtMs = 0L;
         }
     }
 }

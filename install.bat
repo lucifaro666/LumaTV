@@ -62,7 +62,26 @@ if /i "%DO_DEBLOAT%"=="s" (
     com.amazon.cardinal
     com.amazon.d3
     com.amazon.tv.forcedotaupdater.v2
+    com.amazon.tv.notificationcenter
+    com.amazon.systemnotices
+    com.amazon.uxnotification
+    com.amazon.firetv.troubleshooting
+    com.amazon.connectivitydiag
+    com.amazon.avsyncslider
+    com.amazon.ftv.profilepicker
+    com.android.printspooler
+    com.android.dreams.basic
   ) do adb -s %IP%:5555 shell pm disable-user --user 0 %%p >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure USAGE_METRICS_UPLOAD_ENABLED 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure usage_metrics_marketing_enabled 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure advertisingIdApp:interestBasedAds:value 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure amz_limit_ad_tracking 1 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure limit_ad_tracking 1 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure non_amz_limit_ad_tracking 1 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure settingsApp:appUsageData:value 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure settingsApp:deviceUsageData:value 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put global com.amazon.tv.settings.featured_item_video_enabled 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put global com.amazon.tv.settings.featured_item_video_volume 0.0 >nul 2>&1
 )
 
 set /p DO_AMZ_APPS="Vuoi disabilitare anche Music, Photos, Kids, Silk Browser e Live TV Amazon? [s/N]: "
@@ -101,7 +120,7 @@ if /i "%DO_ALEXA%"=="s" (
 )
 
 echo ==^> Limitazione in background Amazon e ottimizzazione animazioni...
-for %%p in (com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep) do (
+for %%p in (com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep com.aurora.store) do (
   adb -s %IP%:5555 shell cmd appops set %%p RUN_ANY_IN_BACKGROUND ignore >nul 2>&1
   adb -s %IP%:5555 shell cmd appops set %%p RUN_IN_BACKGROUND ignore >nul 2>&1
 )

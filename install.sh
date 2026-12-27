@@ -64,9 +64,29 @@ if [[ "$DO_DEBLOAT" =~ ^[sSyY]$ ]]; then
     com.amazon.recess \
     com.amazon.cardinal \
     com.amazon.d3 \
-    com.amazon.tv.forcedotaupdater.v2; do
+    com.amazon.tv.forcedotaupdater.v2 \
+    com.amazon.tv.notificationcenter \
+    com.amazon.systemnotices \
+    com.amazon.uxnotification \
+    com.amazon.firetv.troubleshooting \
+    com.amazon.connectivitydiag \
+    com.amazon.avsyncslider \
+    com.amazon.ftv.profilepicker \
+    com.android.printspooler \
+    com.android.dreams.basic; do
     adb -s "${IP}:5555" shell pm disable-user --user 0 "$pkg" >/dev/null 2>&1 || true
   done
+  echo "==> Disattivazione telemetria, annunci personalizzati e autoplay trailer..."
+  adb -s "${IP}:5555" shell settings put secure USAGE_METRICS_UPLOAD_ENABLED 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure usage_metrics_marketing_enabled 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure advertisingIdApp:interestBasedAds:value 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure amz_limit_ad_tracking 1 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure limit_ad_tracking 1 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure non_amz_limit_ad_tracking 1 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure settingsApp:appUsageData:value 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put secure settingsApp:deviceUsageData:value 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_enabled 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_volume 0.0 >/dev/null 2>&1 || true
 fi
 
 read -r -p "Vuoi disabilitare anche Music, Photos, Kids, Silk Browser e Live TV Amazon? [s/N]: " DO_AMZ_APPS
@@ -107,7 +127,7 @@ if [[ "$DO_ALEXA" =~ ^[sSyY]$ ]]; then
 fi
 
 echo "==> Limitazione in background del launcher Amazon e ottimizzazione animazioni..."
-for pkg in com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep; do
+for pkg in com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.software.ota com.amazon.diode com.amazon.adep com.aurora.store; do
   adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
   adb -s "${IP}:5555" shell cmd appops set "$pkg" RUN_IN_BACKGROUND ignore >/dev/null 2>&1 || true
 done

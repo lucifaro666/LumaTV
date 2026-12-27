@@ -27,7 +27,7 @@
 |---|---:|---:|---:|
 | **Free storage (`/data`)** | 1.0 GB (79% used) | **2.6 GB (46% used)** | **+1.6 GB freed** |
 | **Available RAM** | ~243 MB | **~325+ MB** | **+80+ MB** |
-| **Disabled Amazon packages** | 1 | **63+** | Reversible via `restore.sh` |
+| **Disabled Amazon packages** | 1 | **74+** | Reversible via `restore.sh` |
 | **Launcher APK size** | — | **666 KB** *(R8-shrunk)* | Includes ExoPlayer + EPG + IPTV |
 
 ---
@@ -37,7 +37,7 @@
 - **Clean TV-native Home screen**:
   - Symmetric **6-column full-bleed `16:9` banner grid** (auto-populates with all installed apps and official Android TV banners; extra apps wrap cleanly to row 2+).
   - Compact single-line header with **LumaTV** vector logo, clock, date and lightweight **weather** (`open-meteo.com`, no API key, refreshed every 30 min).
-  - **Dynamic wallpapers** (`1280×720 RGB_565`, ~1.8 MB, released in `onStop()` / `onTrimMemory()`): works out of the box with **Picsum (Unsplash)** or optional **Unsplash API** with custom key & theme. Adjustable interval (`Off / 30s / 60s / 2m / 5m`).
+  - **Dynamic wallpapers** (`1280×720 RGB_565`, ~1.8 MB, released in `onStop()` / `onTrimMemory()`): works out of the box with **Picsum (Unsplash)** or optional **Unsplash API** with custom key & theme. Adjustable interval (`Off / 30s / 60s / 2m / 5m`, default **5 min**).
   - **Built-in Ambient Clock Screensaver**: pure-black burn-in-safe drifting clock (`Off / 2m / 5m / 10m` or launch immediately) that releases wallpaper RAM instead of Amazon's 85 MB screensaver.
 - **Built-in Live TV Player (ExoPlayer 2.19.1)**:
   - Tuned **`DefaultLoadControl`** (8 MB buffer cap, `2.5s–12s` live buffer) for faster channel zapping and low RAM on 900 MB sticks + **20-min in-memory EPG cache**.
@@ -122,7 +122,7 @@ Launcher ultra-leggero (**`666 KB`** con shrinking R8, senza root e senza Gradle
 ### Risultati reali su Fire TV Stick (`AFTSS` / 900 MB RAM)
 - **Spazio libero (`/data`)**: da **`1,0 GB`** (79% usato) → **`2,6 GB`** (46% usato) — **`+1,6 GB` recuperati**.
 - **RAM disponibile**: da **`~243 MB`** → **`~325+ MB`**.
-- **Pacchetti Amazon disabilitati**: **`63+`** *(tutti reversibili con `restore.sh`)*.
+- **Pacchetti Amazon disabilitati**: **`74+`** *(tutti reversibili con `restore.sh`)*.
 
 ### Installazione rapida
 1. Scarica `luma-tv.apk` dalla pagina **Releases** insieme a `install.sh` (Linux/macOS) o `install.bat` (Windows).

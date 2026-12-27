@@ -96,7 +96,8 @@ public class MainActivity extends Activity {
             "com.igor.firelauncher",
             "com.amazon.tv.launcher",
             "com.amazon.firehomestarter",
-            "com.android.settings"));
+            "com.android.settings",
+            "org.liskovsoft.androidtv.rukeyboard"));
 
     private TextView clockView;
     private TextView dateView;
@@ -152,7 +153,7 @@ public class MainActivity extends Activity {
             if (!isActive || saverActive)
                 return;
             SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            int sec = prefs.getInt(KEY_BG_INTERVAL, 30);
+            int sec = prefs.getInt(KEY_BG_INTERVAL, 300);
             if (sec > 0) {
                 fetchNextWallpaper(false);
                 handler.postDelayed(this, sec * 1000L);
@@ -342,7 +343,7 @@ public class MainActivity extends Activity {
     private void scheduleWallpaper() {
         handler.removeCallbacks(bgTick);
         SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        int sec = prefs.getInt(KEY_BG_INTERVAL, 30);
+        int sec = prefs.getInt(KEY_BG_INTERVAL, 300);
         if (sec <= 0) {
             releaseBgBitmap();
             return;
@@ -960,7 +961,7 @@ public class MainActivity extends Activity {
     private void showSettingsMenu() {
         final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         final boolean showTech = prefs.getBoolean(KEY_SHOW_TECH, true);
-        final int bgSec = prefs.getInt(KEY_BG_INTERVAL, 30);
+        final int bgSec = prefs.getInt(KEY_BG_INTERVAL, 300);
         final String bgSrc = prefs.getString(KEY_BG_SOURCE, "picsum");
         final String srcLabel = "unsplash".equals(bgSrc) ? "Unsplash API" : "Picsum (Unsplash)";
 

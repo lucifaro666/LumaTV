@@ -143,12 +143,24 @@ public class TvActivity extends Activity {
     private int currentDisplayedIndex = -1;
     private String currentFilter = "";
     private String lastTechInfo = "";
+    private long sleepDeadlineMs = 0L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideBanner = new Runnable() {
         @Override
         public void run() {
             if (osdBanner != null) osdBanner.setVisibility(View.GONE);
+        }
+    };
+    private final Runnable sleepExpired = new Runnable() {
+        @Override
+        public void run() {
+            sleepDeadlineMs = 0L;
+            releasePlayer();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (surfaceView != null) surfaceView.setKeepScreenOn(false);
+            Toast.makeText(TvActivity.this, "Sleep Timer scaduto", Toast.LENGTH_SHORT).show();
+            finish();
         }
     };
 
@@ -161,6 +173,38 @@ public class TvActivity extends Activity {
         initPlayer("Mozilla/5.0");
         loadPlaylist();
         loadEpgAsync();
+        int defSleep = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .getInt(MainActivity.KEY_SLEEP_TIMER_MIN, 0);
+        if (defSleep > 0) {
+            applySleepTimer(defSleep, false);
+        }
+    }
+
+    private void applySleepTimer(int minutes, boolean notify) {
+        handler.removeCallbacks(sleepExpired);
+        if (minutes <= 0) {
+            sleepDeadlineMs = 0L;
+            if (notify) Toast.makeText(this, "Sleep Timer disattivato", Toast.LENGTH_SHORT).show();
+        } else {
+            sleepDeadlineMs = System.currentTimeMillis() + minutes * 60L * 1000L;
+            handler.postDelayed(sleepExpired, minutes * 60L * 1000L);
+            if (notify) Toast.makeText(this, "Sleep Timer: " + minutes + " min", Toast.LENGTH_SHORT).show();
+        }
+        if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
+            showBanner(4500);
+        }
+    }
+
+    private void showSleepTimerDialog() {
+        final String[] labels = new String[] {
+                "Disattivato", "15 minuti", "30 minuti", "60 minuti", "90 minuti"
+        };
+        final int[] mins = new int[] { 0, 15, 30, 60, 90 };
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Sleep Timer TV Live")
+                .setItems(labels, (d, which) -> applySleepTimer(mins[which], true))
+                .setNegativeButton("Chiudi", null)
+                .show();
     }
 
     private int dp(int v) {
@@ -369,7 +413,7 @@ public class TvActivity extends Activity {
         drawer.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("MENU/Destra: cerca  •  Tieni OK: preferiti");
+        hint.setText("MENU/Destra: cerca  •  Tieni OK: ★  •  Play: Sleep");
         hint.setTextColor(Color.parseColor("#64748B"));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         hint.setPadding(dp(8), 0, dp(8), dp(8));
@@ -565,7 +609,12 @@ public class TvActivity extends Activity {
 
     private void showBanner(int durationMs) {
         if (currentChannel == null) return;
-        osdTitle.setText(currentChannel.displayTitle(favUrls.contains(currentChannel.url)));
+        String titleTxt = currentChannel.displayTitle(favUrls.contains(currentChannel.url));
+        if (sleepDeadlineMs > System.currentTimeMillis()) {
+            long remMin = Math.max(1L, (sleepDeadlineMs - System.currentTimeMillis() + 59999L) / 60000L);
+            titleTxt = titleTxt + "   ⏱ " + remMin + "m";
+        }
+        osdTitle.setText(titleTxt);
         SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
         boolean showTech = prefs.getBoolean(MainActivity.KEY_SHOW_TECH, true);
         osdTech.setText(showTech ? lastTechInfo : "");
@@ -920,6 +969,10 @@ public class TvActivity extends Activity {
                 showBanner(5500);
                 return true;
             }
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                showSleepTimerDialog();
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SEARCH) {
                 drawer.setVisibility(View.VISIBLE);
                 searchInput.requestFocus();
@@ -950,6 +1003,7 @@ public class TvActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(hideBanner);
+        handler.removeCallbacks(sleepExpired);
         releasePlayer();
     }
 

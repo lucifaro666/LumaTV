@@ -4,9 +4,9 @@
 
 **Ultra-lightweight Fire TV Stick launcher + Live TV (ExoPlayer) + Jellyfin & Stremio Continue Watching**
 
-*No root • No Gradle • No ads • R8-shrunk to **~660 KB***
+*No root • No Gradle • No ads • R8-shrunk to **~666 KB***
 
-![APK Size](https://img.shields.io/badge/APK-662%20KB-2563EB?style=flat-square)
+![APK Size](https://img.shields.io/badge/APK-666%20KB-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/Fire%20OS%207-Android%209-0EA5E9?style=flat-square)
 ![Build](https://img.shields.io/badge/Build-aapt2%20%2B%20R8%20(No%20Gradle)-10B981?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-slate?style=flat-square)
@@ -28,7 +28,7 @@
 | **Free storage (`/data`)** | 1.0 GB (79% used) | **2.6 GB (46% used)** | **+1.6 GB freed** |
 | **Available RAM** | ~243 MB | **~325+ MB** | **+80+ MB** |
 | **Disabled Amazon packages** | 1 | **63+** | Reversible via `restore.sh` |
-| **Launcher APK size** | — | **662 KB** *(R8-shrunk)* | Includes ExoPlayer + EPG + IPTV |
+| **Launcher APK size** | — | **666 KB** *(R8-shrunk)* | Includes ExoPlayer + EPG + IPTV |
 
 ---
 
@@ -38,8 +38,10 @@
   - Symmetric **6-column full-bleed `16:9` banner grid** (auto-populates with all installed apps and official Android TV banners; extra apps wrap cleanly to row 2+).
   - Compact single-line header with **LumaTV** vector logo, clock, date and lightweight **weather** (`open-meteo.com`, no API key, refreshed every 30 min).
   - **Dynamic wallpapers** (`1280×720 RGB_565`, ~1.8 MB, released in `onStop()` / `onTrimMemory()`): works out of the box with **Picsum (Unsplash)** or optional **Unsplash API** with custom key & theme. Adjustable interval (`Off / 30s / 60s / 2m / 5m`).
+  - **Built-in Ambient Clock Screensaver**: pure-black burn-in-safe drifting clock (`Off / 2m / 5m / 10m` or launch immediately) that releases wallpaper RAM instead of Amazon's 85 MB screensaver.
 - **Built-in Live TV Player (ExoPlayer 2.19.1)**:
   - Tuned **`DefaultLoadControl`** (8 MB buffer cap, `2.5s–12s` live buffer) for faster channel zapping and low RAM on 900 MB sticks + **20-min in-memory EPG cache**.
+  - **Sleep Timer** (`Off / 15 / 30 / 60 / 90 min`): press `Play/Pause` inside Live TV (or set a default in Settings); shows countdown in the OSD banner and cleanly exits so the TV can sleep.
   - Plays classic HLS MPEG-TS, **HLS v6 CMAF/fMP4**, **DASH `.mpd`**, and redirect-based streams (`forceUserAgent` + forced `APPLICATION_M3U8` MIME type).
   - Ships with a deduplicated Italian DTT **LCN-ordered** playlist (`1 Rai 1`, `2 Rai 2`, ...), or paste any custom M3U/M3U8 URL.
   - **Resumes the last watched channel** fullscreen on reopen + keeps screen awake (`FLAG_KEEP_SCREEN_ON`).
@@ -51,7 +53,7 @@
   - **Android TV `WatchNextPrograms`**: supported natively on standard Android TV / Google TV devices.
 - **LumaTV Settings & Optimization**:
   - One-tap **Free RAM** (kills background processes, trims cache, releases wallpaper bitmap).
-  - **Manage visible apps** (show/hide any app from the Home grid).
+  - **Reorder & Show/Hide Home apps** directly from LumaTV Settings (custom slot ordering persisted automatically).
   - **Direct Fire TV settings shortcuts** (`Wi-Fi`, `Display & Sounds`, `Remote & Bluetooth`, `Apps`, `My Fire TV`, `Accessibility`) bypassing Amazon's launcher.
   - Built-in **RAM & Storage** status popup and **Open Amazon Home (5 min)** fallback.
 - **Rootless Fire OS 7 integration**:
@@ -115,7 +117,7 @@ chmod +x build.sh
 <summary><b>🇮🇹 Versione Italiana (clicca per espandere)</b></summary>
 
 ### Cos'è LumaTV
-Launcher ultra-leggero (**`662 KB`** con shrinking R8, senza root e senza Gradle) per **Amazon Fire TV Stick** con **TV Live integrata (ExoPlayer 2.19.1)**, guida **EPG italiana**, sfondi dinamici **Picsum/Unsplash**, meteo e **Continua a guardare** per **Jellyfin** e **Stremio**.
+Launcher ultra-leggero (**`666 KB`** con shrinking R8, senza root e senza Gradle) per **Amazon Fire TV Stick** con **TV Live integrata (ExoPlayer 2.19.1)**, guida **EPG italiana**, sfondi dinamici **Picsum/Unsplash**, salvaschermo orologio, meteo e **Continua a guardare** per **Jellyfin** e **Stremio**.
 
 ### Risultati reali su Fire TV Stick (`AFTSS` / 900 MB RAM)
 - **Spazio libero (`/data`)**: da **`1,0 GB`** (79% usato) → **`2,6 GB`** (46% usato) — **`+1,6 GB` recuperati**.
@@ -133,9 +135,10 @@ Launcher ultra-leggero (**`662 KB`** con shrinking R8, senza root e senza Gradle
 - **OK / Sinistra**: apre la lista canali sul canale corrente.
 - **MENU / Cerca**: apre la lista con focus già nella ricerca (anche da lista aperta).
 - **Tieni premuto OK** su un canale: aggiungi/rimuovi dai **Preferiti (`★`)**.
+- **Play / Pausa**: apre lo **Sleep Timer** (`15 / 30 / 60 / 90 min`) con conto alla rovescia nel banner OSD.
 
 ### Configurazione dopo l'installazione
-Apri **Impostazioni** in alto a destra su LumaTV per configurare: sfondi dinamici, **Jellyfin** (URL server + API Key), **Stremio** (Email+Password usate una sola volta per ottenere `authKey`, mai salvate), lista M3U, meteo, visibilità app e **Libera RAM**.
+Apri **Impostazioni** in alto a destra su LumaTV per configurare: **Ordina app nella Home**, mostra/nascondi app, **Salvaschermo orologio** (anti burn-in su fondo nero), **Sleep Timer predefinito TV**, sfondi dinamici, **Jellyfin** (URL server + API Key), **Stremio** (Email+Password usate una sola volta per ottenere `authKey`, mai salvate), lista M3U, meteo e **Libera RAM**.
 
 </details>
 

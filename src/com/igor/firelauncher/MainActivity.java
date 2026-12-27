@@ -77,6 +77,9 @@ public class MainActivity extends Activity {
     public static final String KEY_WEATHER_LON = "weather_lon";
     public static final String KEY_WEATHER_TEXT = "weather_text";
     public static final String KEY_WEATHER_TS = "weather_ts";
+    public static final String KEY_APP_ORDER = "custom_app_order";
+    public static final String KEY_SCREENSAVER_MIN = "screensaver_min";
+    public static final String KEY_SLEEP_TIMER_MIN = "default_sleep_timer_min";
     public static final String DEFAULT_M3U_URL = "builtin://italy";
     public static final String DEFAULT_JF_URL = "";
     public static final String DEFAULT_JF_TOKEN = "";
@@ -101,6 +104,12 @@ public class MainActivity extends Activity {
     private ImageView bgImageView;
     private LinearLayout continueSection;
     private LinearLayout continueRow;
+    private FrameLayout saverOverlay;
+    private LinearLayout saverClockBox;
+    private TextView saverClockView;
+    private TextView saverDateView;
+    private boolean saverActive = false;
+    private final java.util.Random rng = new java.util.Random();
     private Bitmap currentBgBitmap = null;
     private final List<Bitmap> thumbBitmaps = new ArrayList<>();
     private final ExecutorService ioPool = Executors.newFixedThreadPool(2);
@@ -140,7 +149,7 @@ public class MainActivity extends Activity {
     private final Runnable bgTick = new Runnable() {
         @Override
         public void run() {
-            if (!isActive)
+            if (!isActive || saverActive)
                 return;
             SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             int sec = prefs.getInt(KEY_BG_INTERVAL, 30);
@@ -148,6 +157,28 @@ public class MainActivity extends Activity {
                 fetchNextWallpaper(false);
                 handler.postDelayed(this, sec * 1000L);
             }
+        }
+    };
+    private final Runnable startSaverTask = new Runnable() {
+        @Override
+        public void run() {
+            if (isActive && !saverActive) {
+                showScreensaver();
+            }
+        }
+    };
+    private final Runnable moveSaverTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!saverActive || saverClockBox == null) return;
+            updateClock();
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int maxX = Math.max(1, (dm.widthPixels / 4));
+            int maxY = Math.max(1, (dm.heightPixels / 4));
+            float tx = rng.nextInt(maxX * 2) - maxX;
+            float ty = rng.nextInt(maxY * 2) - maxY;
+            saverClockBox.animate().translationX(tx).translationY(ty).setDuration(900).start();
+            handler.postDelayed(this, 45000L);
         }
     };
 
@@ -188,6 +219,7 @@ public class MainActivity extends Activity {
         scheduleWallpaper();
         loadContinueWatchingAsync();
         loadWeatherAsync();
+        resetSaverTimer();
     }
 
     @Override
@@ -196,6 +228,60 @@ public class MainActivity extends Activity {
         isActive = false;
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(bgTick);
+        handler.removeCallbacks(startSaverTask);
+        handler.removeCallbacks(moveSaverTask);
+        hideScreensaver(false);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (saverActive) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                hideScreensaver(true);
+            }
+            return true;
+        }
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+            resetSaverTimer();
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void resetSaverTimer() {
+        handler.removeCallbacks(startSaverTask);
+        if (!isActive || saverActive) return;
+        int mins = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SCREENSAVER_MIN, 5);
+        if (mins > 0) {
+            handler.postDelayed(startSaverTask, mins * 60L * 1000L);
+        }
+    }
+
+    private void showScreensaver() {
+        if (saverOverlay == null) return;
+        saverActive = true;
+        handler.removeCallbacks(bgTick);
+        releaseBgBitmap();
+        updateClock();
+        saverClockBox.setTranslationX(0f);
+        saverClockBox.setTranslationY(0f);
+        saverOverlay.setAlpha(0f);
+        saverOverlay.setVisibility(View.VISIBLE);
+        saverOverlay.animate().alpha(1f).setDuration(600).start();
+        handler.removeCallbacks(moveSaverTask);
+        handler.postDelayed(moveSaverTask, 45000L);
+    }
+
+    private void hideScreensaver(boolean resumeHome) {
+        if (!saverActive) return;
+        saverActive = false;
+        handler.removeCallbacks(moveSaverTask);
+        if (saverOverlay != null) {
+            saverOverlay.setVisibility(View.GONE);
+        }
+        if (resumeHome && isActive) {
+            scheduleWallpaper();
+            resetSaverTimer();
+        }
     }
 
     @Override
@@ -384,12 +470,13 @@ public class MainActivity extends Activity {
         Date now = new Date();
         SimpleDateFormat tf = new SimpleDateFormat("HH:mm", Locale.ITALIAN);
         SimpleDateFormat df = new SimpleDateFormat("EEE d MMM", Locale.ITALIAN);
-        if (clockView != null)
-            clockView.setText(tf.format(now));
-        if (dateView != null) {
-            String d = df.format(now);
-            dateView.setText(d.substring(0, 1).toUpperCase(Locale.ITALIAN) + d.substring(1));
-        }
+        String tStr = tf.format(now);
+        String d = df.format(now);
+        String dStr = d.substring(0, 1).toUpperCase(Locale.ITALIAN) + d.substring(1);
+        if (clockView != null) clockView.setText(tStr);
+        if (dateView != null) dateView.setText(dStr);
+        if (saverClockView != null) saverClockView.setText(tStr);
+        if (saverDateView != null) saverDateView.setText(dStr);
     }
 
     private View buildUi() {
@@ -544,25 +631,7 @@ public class MainActivity extends Activity {
         root.addView(appGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        List<AppItem> allApps = loadInstalledApps();
-        Set<String> userHidden = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getStringSet(KEY_USER_HIDDEN_APPS, new HashSet<String>());
-        List<AppItem> orderedApps = new ArrayList<>();
-        for (String pinnedPkg : PINNED_PACKAGES) {
-            if (userHidden.contains(pinnedPkg)) continue;
-            for (AppItem item : allApps) {
-                if (item.pkg.equals(pinnedPkg)) {
-                    orderedApps.add(item);
-                    break;
-                }
-            }
-        }
-        for (AppItem item : allApps) {
-            if (!PINNED_PACKAGES.contains(item.pkg) && !HIDDEN_PACKAGES.contains(item.pkg)
-                    && !userHidden.contains(item.pkg)) {
-                orderedApps.add(item);
-            }
-        }
+        List<AppItem> orderedApps = getOrderedVisibleApps();
 
         View tvCard = makeFullBleedTile(
                 getResources().getDrawable(R.drawable.banner_tv, getTheme()),
@@ -614,9 +683,92 @@ public class MainActivity extends Activity {
         continueRow.setClipToPadding(false);
         cwScroll.addView(continueRow);
 
+        // Layer 3: Ultra-lightweight built-in Ambient Clock Screensaver (pure black, burn-in safe)
+        saverOverlay = new FrameLayout(this);
+        saverOverlay.setBackgroundColor(Color.BLACK);
+        saverOverlay.setVisibility(View.GONE);
+        saverOverlay.setClickable(true);
+        saverOverlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideScreensaver(true);
+            }
+        });
+        saverClockBox = new LinearLayout(this);
+        saverClockBox.setOrientation(LinearLayout.VERTICAL);
+        saverClockBox.setGravity(Gravity.CENTER);
+        saverClockView = new TextView(this);
+        saverClockView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68);
+        saverClockView.setTextColor(Color.parseColor("#B0E2E8F0"));
+        saverClockView.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+        saverClockBox.addView(saverClockView);
+
+        saverDateView = new TextView(this);
+        saverDateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        saverDateView.setTextColor(Color.parseColor("#807DD3FC"));
+        saverDateView.setLetterSpacing(0.08f);
+        saverDateView.setGravity(Gravity.CENTER);
+        saverClockBox.addView(saverDateView);
+
+        saverOverlay.addView(saverClockBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        outer.addView(saverOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         updateClock();
         tvCard.requestFocus();
         return outer;
+    }
+
+    private List<String> loadSavedOrder() {
+        List<String> order = new ArrayList<>();
+        try {
+            String raw = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_APP_ORDER, "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String p = arr.optString(i, "");
+                    if (!p.isEmpty()) order.add(p);
+                }
+            }
+        } catch (Exception ignored) {}
+        return order;
+    }
+
+    private void saveCustomOrder(List<String> pkgs) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (String p : pkgs) arr.put(p);
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_APP_ORDER, arr.toString()).apply();
+    }
+
+    private List<AppItem> getOrderedVisibleApps() {
+        List<AppItem> allApps = loadInstalledApps();
+        Set<String> userHidden = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getStringSet(KEY_USER_HIDDEN_APPS, new HashSet<String>());
+        List<String> prefOrder = loadSavedOrder();
+        if (prefOrder.isEmpty()) prefOrder = PINNED_PACKAGES;
+
+        List<AppItem> ordered = new ArrayList<>();
+        Set<String> added = new HashSet<>();
+        for (String pkg : prefOrder) {
+            if (userHidden.contains(pkg) || added.contains(pkg)) continue;
+            for (AppItem item : allApps) {
+                if (item.pkg.equals(pkg)) {
+                    ordered.add(item);
+                    added.add(pkg);
+                    break;
+                }
+            }
+        }
+        for (AppItem item : allApps) {
+            if (!added.contains(item.pkg) && !HIDDEN_PACKAGES.contains(item.pkg)
+                    && !userHidden.contains(item.pkg)) {
+                ordered.add(item);
+                added.add(item.pkg);
+            }
+        }
+        return ordered;
     }
 
     private GridLayout.LayoutParams makeGridParams(int index, int rightMargin) {
@@ -813,9 +965,14 @@ public class MainActivity extends Activity {
         final String srcLabel = "unsplash".equals(bgSrc) ? "Unsplash API" : "Picsum (Unsplash)";
 
         final boolean showWeather = prefs.getBoolean(KEY_SHOW_WEATHER, true);
+        final int saverMin = prefs.getInt(KEY_SCREENSAVER_MIN, 5);
+        final int sleepMin = prefs.getInt(KEY_SLEEP_TIMER_MIN, 0);
         final String[] items = new String[] {
                 "Libera RAM adesso",
+                "Ordina app nella Home",
                 "Gestisci app nella Home (Mostra/Nascondi)",
+                "Salvaschermo orologio: " + (saverMin <= 0 ? "Off" : saverMin + " min"),
+                "Sleep Timer predefinito TV: " + (sleepMin <= 0 ? "Off" : sleepMin + " min"),
                 "Meteo in alto: " + (showWeather ? "ON" : "OFF"),
                 "Intervallo sfondo: " + formatInterval(bgSec),
                 "Sorgente sfondo: " + srcLabel,
@@ -843,9 +1000,18 @@ public class MainActivity extends Activity {
                             freeRamNow();
                             break;
                         case 1:
-                            showManageAppsDialog();
+                            showReorderAppsDialog();
                             break;
                         case 2:
+                            showManageAppsDialog();
+                            break;
+                        case 3:
+                            showScreensaverDialog();
+                            break;
+                        case 4:
+                            showDefaultSleepTimerDialog();
+                            break;
+                        case 5:
                             prefs.edit().putBoolean(KEY_SHOW_WEATHER, !showWeather).apply();
                             if (weatherView != null) {
                                 weatherView.setVisibility(!showWeather ? View.VISIBLE : View.GONE);
@@ -855,63 +1021,153 @@ public class MainActivity extends Activity {
                                     "Meteo: " + (!showWeather ? "attivo" : "nascosto"),
                                     Toast.LENGTH_SHORT).show();
                             break;
-                        case 3:
+                        case 6:
                             showBgIntervalDialog();
                             break;
-                        case 4:
+                        case 7:
                             showBgSourceDialog();
                             break;
-                        case 5:
+                        case 8:
                             fetchNextWallpaper(true);
                             break;
-                        case 6:
+                        case 9:
                             showJellyfinConfigDialog();
                             break;
-                        case 7:
+                        case 10:
                             showStremioManagerDialog();
                             break;
-                        case 8:
+                        case 11:
                             showM3uDialog();
                             break;
-                        case 9:
+                        case 12:
                             prefs.edit().putBoolean(KEY_SHOW_TECH, !showTech).apply();
                             Toast.makeText(MainActivity.this,
                                     "Info video/audio: " + (!showTech ? "attive" : "nascoste"),
                                     Toast.LENGTH_SHORT).show();
                             break;
-                        case 10:
+                        case 13:
                             showSystemStatusDialog();
                             break;
-                        case 11:
+                        case 14:
                             setContentView(buildUi());
                             scheduleWallpaper();
                             loadContinueWatchingAsync();
                             break;
-                        case 12:
+                        case 15:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.network.NetworkActivity");
                             break;
-                        case 13:
+                        case 16:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.display_sounds.DisplayAndSoundsActivity");
                             break;
-                        case 14:
+                        case 17:
                             openDirectSettings(
                                     "com.amazon.tv.settings.v2/.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity");
                             break;
-                        case 15:
+                        case 18:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.applications.ApplicationsActivity");
                             break;
-                        case 16:
+                        case 19:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.device.DeviceActivity");
                             break;
-                        case 17:
+                        case 20:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.accessibility.AccessibilityActivity");
                             break;
-                        case 18:
+                        case 21:
                             openAmazonHome();
                             break;
                     }
                 })
                 .setNegativeButton("Chiudi", null)
+                .show();
+    }
+
+    private void showReorderAppsDialog() {
+        final List<AppItem> ordered = getOrderedVisibleApps();
+        if (ordered.size() < 2) {
+            Toast.makeText(this, "Servono almeno 2 app per riordinare", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] labels = new String[ordered.size() + 1];
+        for (int i = 0; i < ordered.size(); i++) {
+            labels[i] = (i + 1) + ".  " + ordered.get(i).label;
+        }
+        labels[ordered.size()] = "↺ Ripristina ordine predefinito";
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Ordina app (scegli un'app)")
+                .setItems(labels, (d, which) -> {
+                    if (which == ordered.size()) {
+                        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_APP_ORDER).apply();
+                        setContentView(buildUi());
+                        scheduleWallpaper();
+                        loadContinueWatchingAsync();
+                        Toast.makeText(MainActivity.this, "Ordine ripristinato", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    showMoveSingleAppDialog(ordered, which);
+                })
+                .setNegativeButton("Chiudi", null)
+                .show();
+    }
+
+    private void showMoveSingleAppDialog(final List<AppItem> ordered, final int index) {
+        final AppItem picked = ordered.get(index);
+        final String[] actions = new String[] {
+                "↑ Sposta su",
+                "↓ Sposta giù",
+                "★ Metti in 1ª posizione"
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(picked.label)
+                .setItems(actions, (d, act) -> {
+                    List<String> pkgs = new ArrayList<>();
+                    for (AppItem a : ordered) pkgs.add(a.pkg);
+                    if (act == 0 && index > 0) {
+                        Collections.swap(pkgs, index, index - 1);
+                    } else if (act == 1 && index < pkgs.size() - 1) {
+                        Collections.swap(pkgs, index, index + 1);
+                    } else if (act == 2 && index > 0) {
+                        String p = pkgs.remove(index);
+                        pkgs.add(0, p);
+                    }
+                    saveCustomOrder(pkgs);
+                    setContentView(buildUi());
+                    scheduleWallpaper();
+                    loadContinueWatchingAsync();
+                    showReorderAppsDialog();
+                })
+                .setNegativeButton("Indietro", (d, w) -> showReorderAppsDialog())
+                .show();
+    }
+
+    private void showScreensaverDialog() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String[] labels = new String[] { "Disattivato", "2 minuti", "5 minuti", "10 minuti", "Avvia ora" };
+        final int[] vals = new int[] { 0, 2, 5, 10, -1 };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Salvaschermo orologio")
+                .setItems(labels, (d, which) -> {
+                    if (vals[which] == -1) {
+                        showScreensaver();
+                    } else {
+                        prefs.edit().putInt(KEY_SCREENSAVER_MIN, vals[which]).apply();
+                        resetSaverTimer();
+                        Toast.makeText(MainActivity.this, "Salvaschermo: " + labels[which], Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void showDefaultSleepTimerDialog() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String[] labels = new String[] { "Disattivato", "15 minuti", "30 minuti", "60 minuti", "90 minuti" };
+        final int[] vals = new int[] { 0, 15, 30, 60, 90 };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Sleep Timer predefinito TV Live")
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putInt(KEY_SLEEP_TIMER_MIN, vals[which]).apply();
+                    Toast.makeText(MainActivity.this, "Sleep Timer TV: " + labels[which], Toast.LENGTH_SHORT).show();
+                })
                 .show();
     }
 

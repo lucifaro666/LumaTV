@@ -58,6 +58,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -72,11 +74,19 @@ public class TvActivity extends Activity {
     private static final Pattern TVG_CHNO_PATTERN = Pattern.compile("tvg-chno=\"(\\d+)\"");
     private static final Pattern FORCE_UA_PATTERN = Pattern.compile("forceUserAgent=([^&]+)");
 
+    // Shared low-overhead pool for playlist & EPG loading
+    private static final ExecutorService IO_POOL = Executors.newFixedThreadPool(2);
+
+    // Static in-memory playlist cache (invalidated automatically if M3U URL changes)
+    private static final List<Channel> CACHED_CHANNELS = new ArrayList<>();
+    private static volatile String cachedM3uUrl = null;
+
     // Static in-memory EPG cache (20 min TTL) so reopening Live TV avoids re-downloading XMLTV
     private static final Map<String, ProgramInfo> CACHED_EPG_NOW = new HashMap<>();
     private static final Map<String, ProgramInfo> CACHED_EPG_NEXT = new HashMap<>();
     private static final Map<String, String> CACHED_EPG_NAMES = new HashMap<>();
     private static volatile long epgLoadedAtMs = 0L;
+    private static volatile boolean epgLoading = false;
 
     private static class Channel {
         String name;
@@ -620,21 +630,54 @@ public class TvActivity extends Activity {
         osdTech.setText(showTech ? lastTechInfo : "");
         osdTech.setVisibility(showTech && !lastTechInfo.isEmpty() ? View.VISIBLE : View.GONE);
 
-        View trackWrap = (View) osdProgTrack.getParent();
+        final View trackWrap = (View) osdProgTrack.getParent();
+        long now = System.currentTimeMillis();
         ProgramInfo prog = lookupEpg(epgNow, currentChannel);
+        ProgramInfo next = lookupEpg(epgNext, currentChannel);
+        // If cached current program has already ended, promote next if live or refresh EPG
+        if (prog != null && now >= prog.stopMs) {
+            if (next != null && now >= next.startMs && now < next.stopMs) {
+                prog = next;
+                next = null;
+            } else {
+                prog = null;
+            }
+            if (now - epgLoadedAtMs > 60L * 1000L) {
+                epgLoadedAtMs = 0L;
+                loadEpgAsync();
+            }
+        }
         if (prog != null) {
             osdProgram.setText(prog.timeRange + "  •  " + prog.title);
             osdProgram.setVisibility(View.VISIBLE);
 
             long dur = prog.stopMs - prog.startMs;
             if (dur > 0) {
-                long now = System.currentTimeMillis();
-                float frac = Math.max(0f, Math.min(1f, (float) (now - prog.startMs) / (float) dur));
+                final float frac = Math.max(0f, Math.min(1f, (float) (now - prog.startMs) / (float) dur));
                 trackWrap.setVisibility(View.VISIBLE);
-                int fullW = dp(656); // 700 - 44 padding
-                FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) osdProgBar.getLayoutParams();
-                blp.width = Math.max(dp(4), Math.round(fullW * frac));
-                osdProgBar.setLayoutParams(blp);
+                int measuredW = trackWrap.getWidth();
+                if (measuredW > 0) {
+                    FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) osdProgBar.getLayoutParams();
+                    blp.width = Math.max(dp(4), Math.round(measuredW * frac));
+                    osdProgBar.setLayoutParams(blp);
+                } else {
+                    int fallbackW = Math.max(dp(200),
+                            Math.min(dp(700), getResources().getDisplayMetrics().widthPixels - dp(48)) - dp(44));
+                    FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) osdProgBar.getLayoutParams();
+                    blp.width = Math.max(dp(4), Math.round(fallbackW * frac));
+                    osdProgBar.setLayoutParams(blp);
+                    trackWrap.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            int w = trackWrap.getWidth();
+                            if (w > 0) {
+                                FrameLayout.LayoutParams lp2 = (FrameLayout.LayoutParams) osdProgBar.getLayoutParams();
+                                lp2.width = Math.max(dp(4), Math.round(w * frac));
+                                osdProgBar.setLayoutParams(lp2);
+                            }
+                        }
+                    });
+                }
             } else {
                 trackWrap.setVisibility(View.GONE);
             }
@@ -652,7 +695,6 @@ public class TvActivity extends Activity {
             osdDesc.setVisibility(View.GONE);
         }
 
-        ProgramInfo next = lookupEpg(epgNext, currentChannel);
         if (next != null) {
             osdNext.setText("A seguire: " + next.timeRange + "  •  " + next.title);
             osdNext.setVisibility(View.VISIBLE);
@@ -665,18 +707,58 @@ public class TvActivity extends Activity {
         handler.postDelayed(hideBanner, durationMs);
     }
 
+    private void onPlaylistReady(List<Channel> parsed) {
+        loadingBar.setVisibility(View.GONE);
+        allChannels.clear();
+        allChannels.addAll(parsed);
+        rebuildChannelList();
+        if (displayedChannels.isEmpty()) {
+            Toast.makeText(TvActivity.this, "Nessun canale trovato nella lista", Toast.LENGTH_LONG).show();
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        String savedUrl = prefs.getString(KEY_LAST_CH_URL, "");
+        int savedIdx = prefs.getInt(KEY_LAST_CH_INDEX, -1);
+        int startIdx = 0;
+        boolean hadSaved = false;
+        if (!savedUrl.isEmpty()) {
+            for (int i = 0; i < displayedChannels.size(); i++) {
+                if (savedUrl.equals(displayedChannels.get(i).url)) {
+                    startIdx = i;
+                    hadSaved = true;
+                    break;
+                }
+            }
+        }
+        if (!hadSaved && savedIdx >= 0 && savedIdx < displayedChannels.size()) {
+            startIdx = savedIdx;
+            hadSaved = true;
+        }
+        if (hadSaved) {
+            drawer.setVisibility(View.GONE);
+        } else {
+            channelListView.requestFocus();
+        }
+        playDisplayedIndex(startIdx);
+    }
+
     private void loadPlaylist() {
-        loadingBar.setVisibility(View.VISIBLE);
         SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
         final String m3uUrl = prefs.getString(MainActivity.KEY_M3U_URL, MainActivity.DEFAULT_M3U_URL);
 
-        new Thread(new Runnable() {
+        if (m3uUrl.equals(cachedM3uUrl) && !CACHED_CHANNELS.isEmpty()) {
+            onPlaylistReady(new ArrayList<>(CACHED_CHANNELS));
+            return;
+        }
+
+        loadingBar.setVisibility(View.VISIBLE);
+        IO_POOL.execute(new Runnable() {
             @Override
             public void run() {
                 final List<Channel> parsed = new ArrayList<>();
+                HttpURLConnection conn = null;
+                BufferedReader br = null;
                 try {
-                    BufferedReader br;
-                    HttpURLConnection conn = null;
                     if ("builtin://italy".equals(m3uUrl)) {
                         br = new BufferedReader(new InputStreamReader(
                                 getResources().openRawResource(R.raw.italy_clean), "UTF-8"));
@@ -684,7 +766,7 @@ public class TvActivity extends Activity {
                         conn = (HttpURLConnection) new URL(m3uUrl).openConnection();
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(12000);
-                        conn.setRequestProperty("User-Agent", "LumaTV/1.5");
+                        conn.setRequestProperty("User-Agent", MainActivity.USER_AGENT);
                         br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
                     }
                     String line;
@@ -715,8 +797,6 @@ public class TvActivity extends Activity {
                             currentChno = 0;
                         }
                     }
-                    br.close();
-                    if (conn != null) conn.disconnect();
                 } catch (final Exception e) {
                     handler.post(new Runnable() {
                         @Override
@@ -726,47 +806,24 @@ public class TvActivity extends Activity {
                         }
                     });
                     return;
+                } finally {
+                    try { if (br != null) br.close(); } catch (Exception ignored) {}
+                    if (conn != null) conn.disconnect();
                 }
 
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
-                        loadingBar.setVisibility(View.GONE);
-                        allChannels.clear();
-                        allChannels.addAll(parsed);
-                        rebuildChannelList();
-                        if (displayedChannels.isEmpty()) {
-                            Toast.makeText(TvActivity.this, "Nessun canale trovato nella lista", Toast.LENGTH_LONG).show();
-                        } else {
-                            SharedPreferences prefs = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
-                            String savedUrl = prefs.getString(KEY_LAST_CH_URL, "");
-                            int savedIdx = prefs.getInt(KEY_LAST_CH_INDEX, -1);
-                            int startIdx = 0;
-                            boolean hadSaved = false;
-                            if (!savedUrl.isEmpty()) {
-                                for (int i = 0; i < displayedChannels.size(); i++) {
-                                    if (savedUrl.equals(displayedChannels.get(i).url)) {
-                                        startIdx = i;
-                                        hadSaved = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!hadSaved && savedIdx >= 0 && savedIdx < displayedChannels.size()) {
-                                startIdx = savedIdx;
-                                hadSaved = true;
-                            }
-                            if (hadSaved) {
-                                drawer.setVisibility(View.GONE);
-                            } else {
-                                channelListView.requestFocus();
-                            }
-                            playDisplayedIndex(startIdx);
+                        if (!parsed.isEmpty()) {
+                            CACHED_CHANNELS.clear();
+                            CACHED_CHANNELS.addAll(parsed);
+                            cachedM3uUrl = m3uUrl;
                         }
+                        onPlaylistReady(parsed);
                     }
                 });
             }
-        }).start();
+        });
     }
 
     private void loadEpgAsync() {
@@ -783,7 +840,9 @@ public class TvActivity extends Activity {
             }
             return;
         }
-        new Thread(new Runnable() {
+        if (epgLoading) return;
+        epgLoading = true;
+        IO_POOL.execute(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection conn = null;
@@ -792,7 +851,7 @@ public class TvActivity extends Activity {
                     conn = (HttpURLConnection) new URL(EPG_URL).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "LumaTV/1.5");
+                    conn.setRequestProperty("User-Agent", MainActivity.USER_AGENT);
                     is = new GZIPInputStream(conn.getInputStream());
 
                     XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
@@ -800,9 +859,13 @@ public class TvActivity extends Activity {
                     xpp.setInput(is, "UTF-8");
 
                     SimpleDateFormat xmlDf = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.ROOT);
+                    SimpleDateFormat dayDf = new SimpleDateFormat("yyyyMMdd", Locale.ROOT);
                     SimpleDateFormat outDf = new SimpleDateFormat("HH:mm", Locale.ITALIAN);
                     long now = System.currentTimeMillis();
                     long horizon = now + 6L * 3600L * 1000L;
+                    // Fast string-prefix window (±1 day around now) to skip 85%+ of multi-day XMLTV entries before Date parsing
+                    String minDay = dayDf.format(new Date(now - 24L * 3600L * 1000L));
+                    String maxDay = dayDf.format(new Date(horizon + 24L * 3600L * 1000L));
 
                     final Map<String, ProgramInfo> loadedNow = new HashMap<>();
                     final Map<String, ProgramInfo> loadedNext = new HashMap<>();
@@ -829,28 +892,32 @@ public class TvActivity extends Activity {
                                 String e = xpp.getAttributeValue(null, "stop");
                                 curProgCh = xpp.getAttributeValue(null, "channel");
                                 mode = 0;
-                                if (s != null && e != null && curProgCh != null) {
-                                    try {
-                                        Date ds = xmlDf.parse(s);
-                                        Date de = xmlDf.parse(e);
-                                        if (ds != null && de != null) {
-                                            curStart = ds.getTime();
-                                            curStop = de.getTime();
-                                            curProgCh = curProgCh.toLowerCase(Locale.ROOT);
-                                            if (curStart <= now && now < curStop) {
-                                                mode = 1;
-                                                curTitle = "";
-                                                curDesc = "";
-                                            } else if (curStart >= now && curStart < horizon) {
-                                                ProgramInfo existing = loadedNext.get(curProgCh);
-                                                if (existing == null || curStart < existing.startMs) {
-                                                    mode = 2;
+                                if (s != null && e != null && curProgCh != null && s.length() >= 8 && e.length() >= 8) {
+                                    String sDay = s.substring(0, 8);
+                                    String eDay = e.substring(0, 8);
+                                    if (eDay.compareTo(minDay) >= 0 && sDay.compareTo(maxDay) <= 0) {
+                                        try {
+                                            Date ds = xmlDf.parse(s);
+                                            Date de = xmlDf.parse(e);
+                                            if (ds != null && de != null) {
+                                                curStart = ds.getTime();
+                                                curStop = de.getTime();
+                                                curProgCh = curProgCh.toLowerCase(Locale.ROOT);
+                                                if (curStart <= now && now < curStop) {
+                                                    mode = 1;
                                                     curTitle = "";
                                                     curDesc = "";
+                                                } else if (curStart >= now && curStart < horizon) {
+                                                    ProgramInfo existing = loadedNext.get(curProgCh);
+                                                    if (existing == null || curStart < existing.startMs) {
+                                                        mode = 2;
+                                                        curTitle = "";
+                                                        curDesc = "";
+                                                    }
                                                 }
                                             }
-                                        }
-                                    } catch (Exception ignored) {}
+                                        } catch (Exception ignored) {}
+                                    }
                                 }
                             }
                         } else if (event == XmlPullParser.TEXT) {
@@ -908,11 +975,12 @@ public class TvActivity extends Activity {
                     });
                 } catch (Exception ignored) {
                 } finally {
+                    epgLoading = false;
                     try { if (is != null) is.close(); } catch (Exception ignored) {}
                     if (conn != null) conn.disconnect();
                 }
             }
-        }).start();
+        });
     }
 
     private void playDisplayedIndex(int index) {
@@ -1010,6 +1078,18 @@ public class TvActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (HomeInterceptorService.instance != null) {
+            HomeInterceptorService.instance.removeShield();
+        }
+        if (sleepDeadlineMs > 0L) {
+            long rem = sleepDeadlineMs - System.currentTimeMillis();
+            if (rem <= 0L) {
+                sleepExpired.run();
+                return;
+            }
+            handler.removeCallbacks(sleepExpired);
+            handler.postDelayed(sleepExpired, rem);
+        }
         if (player == null && currentChannel != null && currentDisplayedIndex >= 0) {
             playDisplayedIndex(currentDisplayedIndex);
         }
@@ -1023,6 +1103,8 @@ public class TvActivity extends Activity {
             CACHED_EPG_NEXT.clear();
             CACHED_EPG_NAMES.clear();
             epgLoadedAtMs = 0L;
+            CACHED_CHANNELS.clear();
+            cachedM3uUrl = null;
         }
     }
 }

@@ -134,6 +134,8 @@ done
 adb -s "${IP}:5555" shell settings put global window_animation_scale 0.5 >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global transition_animation_scale 0.5 >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global animator_duration_scale 0.5 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global hdmi_control_enabled 1 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global hdmi_control_auto_device_off_enabled 1 >/dev/null 2>&1 || true
 
 if [ -f "$APK" ]; then
   echo "==> Installazione di $APK..."

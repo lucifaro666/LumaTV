@@ -17,7 +17,8 @@ if "%IP%"=="" exit /b 1
 
 echo ==^> Connessione ADB a %IP%:5555...
 adb connect %IP%:5555
-pause "Se appare il popup sulla TV, spunta Consenti sempre e premi OK, poi premi INVIO..."
+echo Se appare il popup sulla TV, spunta 'Consenti sempre' e premi OK, poi premi un tasto qui...
+pause
 
 set /p DO_DEBLOAT="Vuoi eseguire il debloat sicuro (pubblicita', telemetria, OTA forzati, Matter)? [s/N]: "
 if /i "%DO_DEBLOAT%"=="s" (
@@ -127,6 +128,8 @@ for %%p in (com.amazon.tv.launcher com.amazon.bueller.photos com.amazon.device.s
 adb -s %IP%:5555 shell settings put global window_animation_scale 0.5 >nul 2>&1
 adb -s %IP%:5555 shell settings put global transition_animation_scale 0.5 >nul 2>&1
 adb -s %IP%:5555 shell settings put global animator_duration_scale 0.5 >nul 2>&1
+adb -s %IP%:5555 shell settings put global hdmi_control_enabled 1 >nul 2>&1
+adb -s %IP%:5555 shell settings put global hdmi_control_auto_device_off_enabled 1 >nul 2>&1
 
 if exist "%APK%" (
   echo ==^> Installazione di %APK%...

@@ -17,7 +17,6 @@ public class HomeInterceptorService extends AccessibilityService {
 
     public static volatile HomeInterceptorService instance = null;
     public static volatile long pauseUntilMs = 0L;
-    public static volatile int mainTaskId = -1;
     private long lastRedirectMs = 0L;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private View shieldView = null;
@@ -67,13 +66,13 @@ public class HomeInterceptorService extends AccessibilityService {
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         PixelFormat.TRANSLUCENT);
-                lp.setTitle("IgorShield");
+                lp.setTitle("LumaShield");
                 wm.addView(shieldView, lp);
             }
             handler.removeCallbacks(hideShield);
             handler.postDelayed(hideShield, 6500);
         } catch (Exception e) {
-            android.util.Log.e("IgorHome", "showShield failed: " + e);
+            android.util.Log.e("LumaHome", "showShield failed: " + e);
             shieldView = null;
         }
     }
@@ -96,18 +95,23 @@ public class HomeInterceptorService extends AccessibilityService {
         instance = this;
     }
 
-    private void launchIgorHome() {
-        // First try moveTaskToFront (uses normal REORDER_TASKS permission and bypasses
-        // Android 9's 5s APP_SWITCH_DELAY)
-        if (mainTaskId != -1) {
+    public boolean sleepDevice() {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
             try {
-                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-                if (am != null) {
-                    am.moveTaskToFront(mainTaskId, 0);
+                if (performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)) {
+                    return true;
                 }
             } catch (Exception ignored) {
             }
         }
+        try {
+            return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void launchLumaHome() {
         Intent launch = new Intent(this, MainActivity.class);
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
@@ -161,7 +165,7 @@ public class HomeInterceptorService extends AccessibilityService {
             return super.onKeyEvent(null);
         int code = event.getKeyCode();
 
-        // Dedicated bottom TV button -> jump straight to Igor TV Live channels
+        // Dedicated bottom TV button -> jump straight to LumaTV Live channels
         if (code == KeyEvent.KEYCODE_GUIDE
                 || code == KeyEvent.KEYCODE_TV
                 || code == KeyEvent.KEYCODE_TV_INPUT
@@ -173,12 +177,12 @@ public class HomeInterceptorService extends AccessibilityService {
             return true;
         }
 
-        // Top Mic button (Alexa disabled) -> instant 0ms jump to Igor TV Home
+        // Top Mic button (Alexa disabled on Fire TV Stick Lite emits SEARCH/ASSIST) -> instant 0ms jump to LumaTV Home
         if (code == KeyEvent.KEYCODE_VOICE_ASSIST
                 || code == KeyEvent.KEYCODE_ASSIST
                 || code == KeyEvent.KEYCODE_SEARCH) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                launchIgorHome();
+                launchLumaHome();
             }
             return true;
         }
@@ -198,7 +202,7 @@ public class HomeInterceptorService extends AccessibilityService {
                     handler.removeCallbacks(openQuickSettings);
                     if (!longPressedHome && !event.isCanceled()) {
                         lastRedirectMs = now;
-                        launchIgorHome();
+                        launchLumaHome();
                     }
                     return true;
                 }
@@ -245,7 +249,7 @@ public class HomeInterceptorService extends AccessibilityService {
         // Cover Amazon Home with a dark splash while Android completes
         // APP_SWITCH_DELAY_TIME
         showShield();
-        launchIgorHome();
+        launchLumaHome();
     }
 
     @Override

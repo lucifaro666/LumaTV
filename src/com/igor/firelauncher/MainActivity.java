@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     public static final String KEY_APP_ORDER = "custom_app_order";
     public static final String KEY_SCREENSAVER_MIN = "screensaver_min";
     public static final String KEY_SLEEP_TIMER_MIN = "default_sleep_timer_min";
+    public static final String USER_AGENT = "LumaTV/1.3.1";
     public static final String DEFAULT_M3U_URL = "builtin://italy";
     public static final String DEFAULT_JF_URL = "";
     public static final String DEFAULT_JF_TOKEN = "";
@@ -103,6 +104,10 @@ public class MainActivity extends Activity {
     private TextView dateView;
     private TextView weatherView;
     private ImageView bgImageView;
+    private GridLayout appGrid;
+    private int appTileW;
+    private int appTileH;
+    private int appGridGap;
     private LinearLayout continueSection;
     private LinearLayout continueRow;
     private FrameLayout saverOverlay;
@@ -112,10 +117,13 @@ public class MainActivity extends Activity {
     private boolean saverActive = false;
     private final java.util.Random rng = new java.util.Random();
     private Bitmap currentBgBitmap = null;
+    private Bitmap pendingRecycleBgBitmap = null;
+    private Runnable pendingRecycleBgTask = null;
     private final List<Bitmap> thumbBitmaps = new ArrayList<>();
     private final ExecutorService ioPool = Executors.newFixedThreadPool(2);
     private volatile boolean isBgFetching = false;
     private volatile boolean isActive = false;
+    private long lastWeatherFailMs = 0L;
     private int cwGeneration = 0;
 
     private static class WatchItem {
@@ -209,7 +217,6 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActive = true;
-        HomeInterceptorService.mainTaskId = getTaskId();
         HomeInterceptorService.pauseUntilMs = 0L;
         if (HomeInterceptorService.instance != null) {
             HomeInterceptorService.instance.removeShield();
@@ -329,8 +336,18 @@ public class MainActivity extends Activity {
     }
 
     private void releaseBgBitmap() {
+        if (pendingRecycleBgTask != null) {
+            handler.removeCallbacks(pendingRecycleBgTask);
+            pendingRecycleBgTask = null;
+        }
         if (bgImageView != null) {
             bgImageView.setImageDrawable(null);
+        }
+        if (pendingRecycleBgBitmap != null) {
+            if (!pendingRecycleBgBitmap.isRecycled()) {
+                pendingRecycleBgBitmap.recycle();
+            }
+            pendingRecycleBgBitmap = null;
         }
         if (currentBgBitmap != null) {
             if (!currentBgBitmap.isRecycled()) {
@@ -381,36 +398,30 @@ public class MainActivity extends Activity {
                         String q = URLEncoder.encode(query.isEmpty() ? "landscape" : query, "UTF-8");
                         String apiUrl = "https://api.unsplash.com/photos/random?orientation=landscape&query="
                                 + q + "&client_id=" + URLEncoder.encode(apiKey, "UTF-8");
-                        HttpURLConnection apiConn = (HttpURLConnection) new URL(apiUrl).openConnection();
-                        apiConn.setConnectTimeout(8000);
-                        apiConn.setReadTimeout(8000);
-                        apiConn.setRequestProperty("User-Agent", "LumaTV/1.4");
-                        BufferedReader br = new BufferedReader(new InputStreamReader(apiConn.getInputStream()));
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = br.readLine()) != null)
-                            sb.append(line);
-                        br.close();
-                        apiConn.disconnect();
-                        JSONObject json = new JSONObject(sb.toString());
+                        JSONObject json = new JSONObject(httpGetJson(apiUrl, null));
                         String rawUrl = json.getJSONObject("urls").getString("raw");
                         imgUrl = rawUrl + "&w=" + w + "&h=" + h + "&fit=crop&fm=jpg&q=75";
                     } else {
                         imgUrl = "https://picsum.photos/" + w + "/" + h + "?random=" + System.currentTimeMillis();
                     }
 
-                    HttpURLConnection imgConn = (HttpURLConnection) new URL(imgUrl).openConnection();
-                    imgConn.setInstanceFollowRedirects(true);
-                    imgConn.setConnectTimeout(8000);
-                    imgConn.setReadTimeout(12000);
-                    imgConn.setRequestProperty("User-Agent", "Mozilla/5.0");
-                    InputStream is = imgConn.getInputStream();
+                    HttpURLConnection imgConn = null;
+                    InputStream is = null;
+                    try {
+                        imgConn = (HttpURLConnection) new URL(imgUrl).openConnection();
+                        imgConn.setInstanceFollowRedirects(true);
+                        imgConn.setConnectTimeout(8000);
+                        imgConn.setReadTimeout(12000);
+                        imgConn.setRequestProperty("User-Agent", USER_AGENT);
+                        is = imgConn.getInputStream();
 
-                    BitmapFactory.Options opts = new BitmapFactory.Options();
-                    opts.inPreferredConfig = Bitmap.Config.RGB_565; // ~4MB max for 1080p
-                    decoded = BitmapFactory.decodeStream(is, null, opts);
-                    is.close();
-                    imgConn.disconnect();
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inPreferredConfig = Bitmap.Config.RGB_565; // ~1.8MB at 1280x720
+                        decoded = BitmapFactory.decodeStream(is, null, opts);
+                    } finally {
+                        try { if (is != null) is.close(); } catch (Exception ignored) {}
+                        if (imgConn != null) imgConn.disconnect();
+                    }
                 } catch (final Exception e) {
                     if (showToast) {
                         handler.post(new Runnable() {
@@ -430,10 +441,17 @@ public class MainActivity extends Activity {
                         isBgFetching = false;
                         if (newBmp == null)
                             return;
-                        if (!isActive || bgImageView == null) {
+                        if (!isActive || saverActive || bgImageView == null) {
                             newBmp.recycle();
                             return;
                         }
+                        if (pendingRecycleBgTask != null) {
+                            handler.removeCallbacks(pendingRecycleBgTask);
+                            pendingRecycleBgTask = null;
+                        }
+                        final Bitmap staleBmp = pendingRecycleBgBitmap;
+                        pendingRecycleBgBitmap = null;
+
                         final Bitmap oldBmp = currentBgBitmap;
                         currentBgBitmap = newBmp;
                         Drawable newDraw = new BitmapDrawable(getResources(), newBmp);
@@ -443,18 +461,28 @@ public class MainActivity extends Activity {
                             td.setCrossFadeEnabled(false);
                             bgImageView.setImageDrawable(td);
                             td.startTransition(700);
-                            handler.postDelayed(new Runnable() {
+                            pendingRecycleBgBitmap = oldBmp;
+                            pendingRecycleBgTask = new Runnable() {
                                 @Override
                                 public void run() {
+                                    pendingRecycleBgTask = null;
+                                    if (pendingRecycleBgBitmap == oldBmp) {
+                                        pendingRecycleBgBitmap = null;
+                                    }
                                     if (oldBmp != currentBgBitmap && !oldBmp.isRecycled()) {
                                         oldBmp.recycle();
                                     }
                                 }
-                            }, 850);
+                            };
+                            handler.postDelayed(pendingRecycleBgTask, 850);
                         } else {
                             bgImageView.setAlpha(0f);
                             bgImageView.setImageDrawable(newDraw);
                             bgImageView.animate().alpha(1f).setDuration(600).start();
+                        }
+                        if (staleBmp != null && staleBmp != currentBgBitmap && staleBmp != oldBmp
+                                && !staleBmp.isRecycled()) {
+                            staleBmp.recycle();
                         }
                     }
                 });
@@ -614,17 +642,27 @@ public class MainActivity extends Activity {
             }
         }));
 
+        View spacer3 = new View(this);
+        header.addView(spacer3, new LinearLayout.LayoutParams(dp(10), 1));
+
+        header.addView(makeIconPill(R.drawable.ic_power, "Spegni TV", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sleepDeviceAndTv();
+            }
+        }));
+
         // Unified 6-column app grid: fits all 6 icons symmetrically, wraps extras to
         // row 2+
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int gap = dp(12);
-        int usableW = dm.widthPixels - dp(64) - dp(8) - gap * 5;
-        int tileW = Math.max(dp(110), usableW / 6);
-        int tileH = Math.round(tileW * 9f / 16f);
+        appGridGap = dp(12);
+        int usableW = dm.widthPixels - dp(64) - dp(8) - appGridGap * 5;
+        appTileW = Math.max(dp(110), usableW / 6);
+        appTileH = Math.round(appTileW * 9f / 16f);
 
         root.addView(makeSectionTitle("APP"));
 
-        GridLayout appGrid = new GridLayout(this);
+        appGrid = new GridLayout(this);
         appGrid.setColumnCount(6);
         appGrid.setPadding(dp(4), dp(4), dp(4), dp(6));
         appGrid.setClipChildren(false);
@@ -632,29 +670,7 @@ public class MainActivity extends Activity {
         root.addView(appGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        List<AppItem> orderedApps = getOrderedVisibleApps();
-
-        View tvCard = makeFullBleedTile(
-                getResources().getDrawable(R.drawable.banner_tv, getTheme()),
-                null,
-                "TV Live",
-                tileW,
-                tileH,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startActivity(new Intent(MainActivity.this, TvActivity.class));
-                    }
-                });
-        appGrid.addView(tvCard, makeGridParams(0, gap));
-
-        int col = 1;
-        for (AppItem item : orderedApps) {
-            View card = makeBannerTile(item, tileW, tileH);
-            int rightGap = (col % 6 == 5) ? 0 : gap;
-            appGrid.addView(card, makeGridParams(col, rightGap));
-            col++;
-        }
+        View firstTile = populateAppGrid();
 
         // Section: Continua a guardare (shown automatically when Jellyfin or WatchNext
         // has items)
@@ -717,8 +733,37 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         updateClock();
-        tvCard.requestFocus();
+        if (firstTile != null) firstTile.requestFocus();
         return outer;
+    }
+
+    private View populateAppGrid() {
+        if (appGrid == null) return null;
+        appGrid.removeAllViews();
+        List<AppItem> orderedApps = getOrderedVisibleApps();
+
+        View tvCard = makeFullBleedTile(
+                getResources().getDrawable(R.drawable.banner_tv, getTheme()),
+                null,
+                "TV Live",
+                appTileW,
+                appTileH,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(MainActivity.this, TvActivity.class));
+                    }
+                });
+        appGrid.addView(tvCard, makeGridParams(appGridGap));
+
+        int col = 1;
+        for (AppItem item : orderedApps) {
+            View card = makeBannerTile(item, appTileW, appTileH);
+            int rightGap = (col % 6 == 5) ? 0 : appGridGap;
+            appGrid.addView(card, makeGridParams(rightGap));
+            col++;
+        }
+        return tvCard;
     }
 
     private List<String> loadSavedOrder() {
@@ -772,7 +817,7 @@ public class MainActivity extends Activity {
         return ordered;
     }
 
-    private GridLayout.LayoutParams makeGridParams(int index, int rightMargin) {
+    private GridLayout.LayoutParams makeGridParams(int rightMargin) {
         GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
         glp.setMargins(0, 0, rightMargin, dp(12));
         return glp;
@@ -792,6 +837,42 @@ public class MainActivity extends Activity {
         lp.bottomMargin = dp(6);
         tv.setLayoutParams(lp);
         return tv;
+    }
+
+    private View makeIconPill(int drawableRes, String desc, View.OnClickListener listener) {
+        FrameLayout btn = new FrameLayout(this);
+        btn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        btn.setBackgroundResource(R.drawable.pill_selector);
+        btn.setFocusable(true);
+        btn.setClickable(true);
+        btn.setContentDescription(desc);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(drawableRes);
+        btn.addView(iv, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        btn.setOnClickListener(listener);
+        btn.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                v.animate().scaleX(hasFocus ? 1.08f : 1.0f)
+                        .scaleY(hasFocus ? 1.08f : 1.0f).setDuration(100).start();
+            }
+        });
+        return btn;
+    }
+
+    private void sleepDeviceAndTv() {
+        if (HomeInterceptorService.instance != null && HomeInterceptorService.instance.sleepDevice()) {
+            return;
+        }
+        try {
+            Intent qs = new Intent();
+            qs.setClassName("com.amazon.tv.quicksettings.ui",
+                    "com.amazon.tv.quicksettings.ui.StartQSUIActivity");
+            qs.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(qs);
+        } catch (Exception e) {
+            Toast.makeText(this, "Attiva Accessibilità LumaTV per lo standby diretto", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private TextView makePill(String label, View.OnClickListener listener) {
@@ -879,10 +960,7 @@ public class MainActivity extends Activity {
         wrap.setClickable(true);
         wrap.setClipChildren(false);
         wrap.setClipToPadding(false);
-        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wrapLp.leftMargin = dp(2);
-        wrapLp.rightMargin = dp(14);
-        wrap.setLayoutParams(wrapLp);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout tile = new FrameLayout(this);
         tile.setLayoutParams(new LinearLayout.LayoutParams(w, h));
@@ -1050,8 +1128,8 @@ public class MainActivity extends Activity {
                             showSystemStatusDialog();
                             break;
                         case 14:
-                            setContentView(buildUi());
-                            scheduleWallpaper();
+                            View f = populateAppGrid();
+                            if (f != null) f.requestFocus();
                             loadContinueWatchingAsync();
                             break;
                         case 15:
@@ -1099,9 +1177,8 @@ public class MainActivity extends Activity {
                 .setItems(labels, (d, which) -> {
                     if (which == ordered.size()) {
                         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_APP_ORDER).apply();
-                        setContentView(buildUi());
-                        scheduleWallpaper();
-                        loadContinueWatchingAsync();
+                        View f = populateAppGrid();
+                        if (f != null) f.requestFocus();
                         Toast.makeText(MainActivity.this, "Ordine ripristinato", Toast.LENGTH_SHORT).show();
                         return;
                     }
@@ -1132,9 +1209,7 @@ public class MainActivity extends Activity {
                         pkgs.add(0, p);
                     }
                     saveCustomOrder(pkgs);
-                    setContentView(buildUi());
-                    scheduleWallpaper();
-                    loadContinueWatchingAsync();
+                    populateAppGrid();
                     showReorderAppsDialog();
                 })
                 .setNegativeButton("Indietro", (d, w) -> showReorderAppsDialog())
@@ -1212,7 +1287,10 @@ public class MainActivity extends Activity {
             am.getMemoryInfo(mi2);
             afterMb = mi2.availMem / (1024 * 1024);
         }
-        scheduleWallpaper();
+        if (isActive && !saverActive) {
+            scheduleWallpaper();
+            loadContinueWatchingAsync();
+        }
         Toast.makeText(this,
                 "RAM disponibile: " + afterMb + " MB (prima: " + beforeMb + " MB)",
                 Toast.LENGTH_LONG).show();
@@ -1239,9 +1317,8 @@ public class MainActivity extends Activity {
                         if (!checked[i]) nextHidden.add(apps.get(i).pkg);
                     }
                     prefs.edit().putStringSet(KEY_USER_HIDDEN_APPS, nextHidden).apply();
-                    setContentView(buildUi());
-                    scheduleWallpaper();
-                    loadContinueWatchingAsync();
+                    View f = populateAppGrid();
+                    if (f != null) f.requestFocus();
                     Toast.makeText(MainActivity.this, "Griglia app aggiornata", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Annulla", null)
@@ -1264,6 +1341,10 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (System.currentTimeMillis() - lastWeatherFailMs < 10L * 60L * 1000L) {
+            return;
+        }
+
         ioPool.execute(new Runnable() {
             @Override
             public void run() {
@@ -1271,10 +1352,15 @@ public class MainActivity extends Activity {
                     String lat = prefs.getString(KEY_WEATHER_LAT, "");
                     String lon = prefs.getString(KEY_WEATHER_LON, "");
                     if (lat.isEmpty() || lon.isEmpty()) {
-                        String locJson = httpGetJson("https://ipapi.co/json/", null);
-                        JSONObject loc = new JSONObject(locJson);
-                        lat = String.valueOf(loc.getDouble("latitude"));
-                        lon = String.valueOf(loc.getDouble("longitude"));
+                        try {
+                            JSONObject loc = new JSONObject(httpGetJson("https://get.geojs.io/v1/ip/geo.json", null));
+                            lat = loc.getString("latitude");
+                            lon = loc.getString("longitude");
+                        } catch (Exception firstErr) {
+                            JSONObject loc = new JSONObject(httpGetJson("https://ipapi.co/json/", null));
+                            lat = String.valueOf(loc.getDouble("latitude"));
+                            lon = String.valueOf(loc.getDouble("longitude"));
+                        }
                         prefs.edit().putString(KEY_WEATHER_LAT, lat).putString(KEY_WEATHER_LON, lon).apply();
                     }
                     String wUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
@@ -1285,6 +1371,7 @@ public class MainActivity extends Activity {
                     int wcode = cw.getInt("weathercode");
                     String icon = weatherIcon(wcode);
                     final String text = "·  " + icon + " " + temp + "°C";
+                    lastWeatherFailMs = 0L;
                     prefs.edit()
                             .putString(KEY_WEATHER_TEXT, text)
                             .putLong(KEY_WEATHER_TS, System.currentTimeMillis())
@@ -1298,7 +1385,9 @@ public class MainActivity extends Activity {
                             }
                         }
                     });
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    lastWeatherFailMs = System.currentTimeMillis();
+                }
             }
         });
     }
@@ -1368,7 +1457,7 @@ public class MainActivity extends Activity {
     }
 
     private void loginStremioAsync(final String email, final String password) {
-        new Thread(new Runnable() {
+        ioPool.execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -1408,30 +1497,38 @@ public class MainActivity extends Activity {
                     });
                 }
             }
-        }).start();
+        });
     }
 
     private String httpPostJson(String urlStr, String jsonBody) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("User-Agent", "LumaTV/1.4");
-        byte[] bytes = jsonBody.getBytes("UTF-8");
-        conn.setFixedLengthStreamingMode(bytes.length);
-        java.io.OutputStream os = conn.getOutputStream();
-        os.write(bytes);
-        os.flush();
-        os.close();
-        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) sb.append(line);
-        br.close();
-        conn.disconnect();
-        return sb.toString();
+        HttpURLConnection conn = null;
+        BufferedReader br = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            byte[] bytes = jsonBody.getBytes("UTF-8");
+            conn.setFixedLengthStreamingMode(bytes.length);
+            java.io.OutputStream os = conn.getOutputStream();
+            try {
+                os.write(bytes);
+                os.flush();
+            } finally {
+                os.close();
+            }
+            br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } finally {
+            try { if (br != null) br.close(); } catch (Exception ignored) {}
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private void showJellyfinConfigDialog() {
@@ -1607,7 +1704,7 @@ public class MainActivity extends Activity {
                                         ? "https://images.metahub.space/background/medium/" + id + "/img"
                                         : o.optString("poster", "");
                                 String deepUri = "stremio:///detail/" + type + "/" + id
-                                        + (!vid.isEmpty() ? "/" + vid : "");
+                                        + ("series".equals(type) && !vid.isEmpty() ? "/" + vid : "");
                                 items.add(new WatchItem(name, sub, img, pct, "com.stremio.one", null, deepUri));
                             }
                         }
@@ -1626,21 +1723,26 @@ public class MainActivity extends Activity {
     }
 
     private String httpGetJson(String urlStr, String jfToken) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setConnectTimeout(6000);
-        conn.setReadTimeout(8000);
-        conn.setRequestProperty("User-Agent", "LumaTV/1.4");
-        if (jfToken != null && !jfToken.isEmpty()) {
-            conn.setRequestProperty("Authorization", "MediaBrowser Token=\"" + jfToken + "\"");
+        HttpURLConnection conn = null;
+        BufferedReader br = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (jfToken != null && !jfToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "MediaBrowser Token=\"" + jfToken + "\"");
+            }
+            br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null)
+                sb.append(line);
+            return sb.toString();
+        } finally {
+            try { if (br != null) br.close(); } catch (Exception ignored) {}
+            if (conn != null) conn.disconnect();
         }
-        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null)
-            sb.append(line);
-        br.close();
-        conn.disconnect();
-        return sb.toString();
     }
 
     private void parseJellyfinList(String baseUrl, String token, String endpoint,

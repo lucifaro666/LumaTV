@@ -20,6 +20,16 @@ adb -s "${IP}:5555" shell pm enable com.android.dreams.basic >/dev/null 2>&1 || 
 adb -s "${IP}:5555" shell settings put global window_animation_scale 1.0 >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global transition_animation_scale 1.0 >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global animator_duration_scale 1.0 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure USAGE_METRICS_UPLOAD_ENABLED >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure usage_metrics_marketing_enabled >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure advertisingIdApp:interestBasedAds:value >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure amz_limit_ad_tracking >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure limit_ad_tracking >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure non_amz_limit_ad_tracking >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure settingsApp:appUsageData:value >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings delete secure settingsApp:deviceUsageData:value >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_enabled 1 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_volume 1.0 >/dev/null 2>&1 || true
 
 echo "==> Riattivazione di tutti i pacchetti Amazon disabilitati..."
 for pkg in $(adb -s "${IP}:5555" shell pm list packages -d | sed 's/package://g' | tr -d '\r'); do
@@ -27,5 +37,7 @@ for pkg in $(adb -s "${IP}:5555" shell pm list packages -d | sed 's/package://g'
     adb -s "${IP}:5555" shell pm enable "$pkg" >/dev/null 2>&1 || true
   fi
 done
+adb -s "${IP}:5555" shell ime enable com.amazon.tv.ime/.FireTVIME >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell ime set com.amazon.tv.ime/.FireTVIME >/dev/null 2>&1 || true
 
 echo "Ripristino completato! Riavvia la Fire Stick per applicare tutto."

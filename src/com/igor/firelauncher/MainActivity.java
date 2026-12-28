@@ -79,8 +79,9 @@ public class MainActivity extends Activity {
     public static final String KEY_WEATHER_TS = "weather_ts";
     public static final String KEY_APP_ORDER = "custom_app_order";
     public static final String KEY_SCREENSAVER_MIN = "screensaver_min";
+    public static final String KEY_HOME_STANDBY_MIN = "home_standby_min";
     public static final String KEY_SLEEP_TIMER_MIN = "default_sleep_timer_min";
-    public static final String USER_AGENT = "LumaTV/1.3.1";
+    public static final String USER_AGENT = "LumaTV/1.3.2";
     public static final String DEFAULT_M3U_URL = "builtin://italy";
     public static final String DEFAULT_JF_URL = "";
     public static final String DEFAULT_JF_TOKEN = "";
@@ -176,6 +177,16 @@ public class MainActivity extends Activity {
             }
         }
     };
+    private final Runnable homeStandbyTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActive) return;
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (HomeInterceptorService.instance != null) {
+                HomeInterceptorService.instance.sleepDevice();
+            }
+        }
+    };
     private final Runnable moveSaverTask = new Runnable() {
         @Override
         public void run() {
@@ -228,6 +239,7 @@ public class MainActivity extends Activity {
         loadContinueWatchingAsync();
         loadWeatherAsync();
         resetSaverTimer();
+        resetHomeStandbyTimer();
     }
 
     @Override
@@ -238,6 +250,8 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(bgTick);
         handler.removeCallbacks(startSaverTask);
         handler.removeCallbacks(moveSaverTask);
+        handler.removeCallbacks(homeStandbyTask);
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideScreensaver(false);
     }
 
@@ -251,8 +265,19 @@ public class MainActivity extends Activity {
         }
         if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
             resetSaverTimer();
+            resetHomeStandbyTimer();
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void resetHomeStandbyTimer() {
+        handler.removeCallbacks(homeStandbyTask);
+        if (!isActive) return;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        int mins = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_HOME_STANDBY_MIN, 20);
+        if (mins > 0) {
+            handler.postDelayed(homeStandbyTask, mins * 60L * 1000L);
+        }
     }
 
     private void resetSaverTimer() {
@@ -289,6 +314,7 @@ public class MainActivity extends Activity {
         if (resumeHome && isActive) {
             scheduleWallpaper();
             resetSaverTimer();
+            resetHomeStandbyTimer();
         }
     }
 
@@ -1045,12 +1071,14 @@ public class MainActivity extends Activity {
 
         final boolean showWeather = prefs.getBoolean(KEY_SHOW_WEATHER, true);
         final int saverMin = prefs.getInt(KEY_SCREENSAVER_MIN, 5);
+        final int standbyMin = prefs.getInt(KEY_HOME_STANDBY_MIN, 20);
         final int sleepMin = prefs.getInt(KEY_SLEEP_TIMER_MIN, 0);
         final String[] items = new String[] {
                 "Libera RAM adesso",
                 "Ordina app nella Home",
                 "Gestisci app nella Home (Mostra/Nascondi)",
                 "Salvaschermo orologio: " + (saverMin <= 0 ? "Off" : saverMin + " min"),
+                "Standby automatico Home: " + (standbyMin <= 0 ? "Mai" : standbyMin + " min"),
                 "Sleep Timer predefinito TV: " + (sleepMin <= 0 ? "Off" : sleepMin + " min"),
                 "Meteo in alto: " + (showWeather ? "ON" : "OFF"),
                 "Intervallo sfondo: " + formatInterval(bgSec),
@@ -1088,9 +1116,12 @@ public class MainActivity extends Activity {
                             showScreensaverDialog();
                             break;
                         case 4:
-                            showDefaultSleepTimerDialog();
+                            showHomeStandbyDialog();
                             break;
                         case 5:
+                            showDefaultSleepTimerDialog();
+                            break;
+                        case 6:
                             prefs.edit().putBoolean(KEY_SHOW_WEATHER, !showWeather).apply();
                             if (weatherView != null) {
                                 weatherView.setVisibility(!showWeather ? View.VISIBLE : View.GONE);
@@ -1100,63 +1131,77 @@ public class MainActivity extends Activity {
                                     "Meteo: " + (!showWeather ? "attivo" : "nascosto"),
                                     Toast.LENGTH_SHORT).show();
                             break;
-                        case 6:
+                        case 7:
                             showBgIntervalDialog();
                             break;
-                        case 7:
+                        case 8:
                             showBgSourceDialog();
                             break;
-                        case 8:
+                        case 9:
                             fetchNextWallpaper(true);
                             break;
-                        case 9:
+                        case 10:
                             showJellyfinConfigDialog();
                             break;
-                        case 10:
+                        case 11:
                             showStremioManagerDialog();
                             break;
-                        case 11:
+                        case 12:
                             showM3uDialog();
                             break;
-                        case 12:
+                        case 13:
                             prefs.edit().putBoolean(KEY_SHOW_TECH, !showTech).apply();
                             Toast.makeText(MainActivity.this,
                                     "Info video/audio: " + (!showTech ? "attive" : "nascoste"),
                                     Toast.LENGTH_SHORT).show();
                             break;
-                        case 13:
+                        case 14:
                             showSystemStatusDialog();
                             break;
-                        case 14:
+                        case 15:
                             View f = populateAppGrid();
                             if (f != null) f.requestFocus();
                             loadContinueWatchingAsync();
                             break;
-                        case 15:
+                        case 16:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.network.NetworkActivity");
                             break;
-                        case 16:
+                        case 17:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.display_sounds.DisplayAndSoundsActivity");
                             break;
-                        case 17:
+                        case 18:
                             openDirectSettings(
                                     "com.amazon.tv.settings.v2/.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity");
                             break;
-                        case 18:
+                        case 19:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.applications.ApplicationsActivity");
                             break;
-                        case 19:
+                        case 20:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.device.DeviceActivity");
                             break;
-                        case 20:
+                        case 21:
                             openDirectSettings("com.amazon.tv.settings.v2/.tv.accessibility.AccessibilityActivity");
                             break;
-                        case 21:
+                        case 22:
                             openAmazonHome();
                             break;
                     }
                 })
                 .setNegativeButton("Chiudi", null)
+                .show();
+    }
+
+    private void showHomeStandbyDialog() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String[] labels = new String[] { "10 minuti", "20 minuti", "30 minuti", "60 minuti", "Mai" };
+        final int[] vals = new int[] { 10, 20, 30, 60, 0 };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Standby automatico Home")
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putInt(KEY_HOME_STANDBY_MIN, vals[which]).apply();
+                    resetHomeStandbyTimer();
+                    Toast.makeText(MainActivity.this, "Standby Home: " + labels[which], Toast.LENGTH_SHORT).show();
+                })
                 .show();
     }
 

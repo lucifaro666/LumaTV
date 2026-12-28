@@ -118,6 +118,8 @@ if /i "%DO_ALEXA%"=="s" (
     com.amazon.awvflingreceiver
     com.amazon.ftv.screensaver
   ) do adb -s %IP%:5555 shell pm disable-user --user 0 %%p >nul 2>&1
+  adb -s %IP%:5555 shell settings put secure screensaver_enabled 0 >nul 2>&1
+  adb -s %IP%:5555 shell settings put system screen_off_timeout 1200000 >nul 2>&1
 )
 
 echo ==^> Limitazione in background Amazon e ottimizzazione animazioni...

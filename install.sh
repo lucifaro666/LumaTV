@@ -124,6 +124,8 @@ if [[ "$DO_ALEXA" =~ ^[sSyY]$ ]]; then
     com.amazon.ftv.screensaver; do
     adb -s "${IP}:5555" shell pm disable-user --user 0 "$pkg" >/dev/null 2>&1 || true
   done
+  adb -s "${IP}:5555" shell settings put secure screensaver_enabled 0 >/dev/null 2>&1 || true
+  adb -s "${IP}:5555" shell settings put system screen_off_timeout 1200000 >/dev/null 2>&1 || true
 fi
 
 echo "==> Limitazione in background del launcher Amazon e ottimizzazione animazioni..."

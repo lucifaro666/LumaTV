@@ -81,9 +81,8 @@ public class TvActivity extends Activity {
     private static final List<Channel> CACHED_CHANNELS = new ArrayList<>();
     private static volatile String cachedM3uUrl = null;
 
-    // Static in-memory EPG cache (20 min TTL) so reopening Live TV avoids re-downloading XMLTV
-    private static final Map<String, ProgramInfo> CACHED_EPG_NOW = new HashMap<>();
-    private static final Map<String, ProgramInfo> CACHED_EPG_NEXT = new HashMap<>();
+    // Static in-memory EPG cache (20 min TTL, up to 8 upcoming programs per channel)
+    private static final Map<String, List<ProgramInfo>> CACHED_EPG_SCHEDULE = new HashMap<>();
     private static final Map<String, String> CACHED_EPG_NAMES = new HashMap<>();
     private static volatile long epgLoadedAtMs = 0L;
     private static volatile boolean epgLoading = false;
@@ -144,13 +143,13 @@ public class TvActivity extends Activity {
     private final List<String> channelTitles = new ArrayList<>();
     private final Set<String> favUrls = new HashSet<>();
 
-    private final Map<String, ProgramInfo> epgNow = new HashMap<>();
-    private final Map<String, ProgramInfo> epgNext = new HashMap<>();
+    private final Map<String, List<ProgramInfo>> epgSchedule = new HashMap<>();
     private final Map<String, String> epgNameToId = new HashMap<>();
 
     private ArrayAdapter<String> adapter;
     private Channel currentChannel = null;
     private int currentDisplayedIndex = -1;
+    private int epgOffset = 0;
     private String currentFilter = "";
     private String lastTechInfo = "";
     private long sleepDeadlineMs = 0L;
@@ -159,6 +158,7 @@ public class TvActivity extends Activity {
     private final Runnable hideBanner = new Runnable() {
         @Override
         public void run() {
+            epgOffset = 0;
             if (osdBanner != null) osdBanner.setVisibility(View.GONE);
         }
     };
@@ -598,23 +598,35 @@ public class TvActivity extends Activity {
         return r;
     }
 
-    private ProgramInfo lookupEpg(Map<String, ProgramInfo> map, Channel ch) {
+    private List<ProgramInfo> lookupEpgSchedule(Channel ch) {
         if (ch == null) return null;
         if (!ch.tvgId.isEmpty()) {
-            ProgramInfo p = map.get(ch.tvgId.toLowerCase(Locale.ROOT));
-            if (p != null) return p;
+            List<ProgramInfo> list = epgSchedule.get(ch.tvgId.toLowerCase(Locale.ROOT));
+            if (list != null && !list.isEmpty()) return list;
         }
         String norm = normalizeKey(ch.name);
         if (!norm.isEmpty()) {
             String mappedId = epgNameToId.get(norm);
             if (mappedId != null) {
-                ProgramInfo p = map.get(mappedId);
-                if (p != null) return p;
+                List<ProgramInfo> list = epgSchedule.get(mappedId);
+                if (list != null && !list.isEmpty()) return list;
             }
-            ProgramInfo direct = map.get(norm);
-            if (direct != null) return direct;
+            List<ProgramInfo> direct = epgSchedule.get(norm);
+            if (direct != null && !direct.isEmpty()) return direct;
         }
         return null;
+    }
+
+    private List<ProgramInfo> getActiveSchedule(Channel ch, long now) {
+        List<ProgramInfo> all = lookupEpgSchedule(ch);
+        if (all == null || all.isEmpty()) return null;
+        List<ProgramInfo> active = new ArrayList<>();
+        for (ProgramInfo p : all) {
+            if (p.stopMs > now) {
+                active.add(p);
+            }
+        }
+        return active;
     }
 
     private void showBanner(int durationMs) {
@@ -632,27 +644,31 @@ public class TvActivity extends Activity {
 
         final View trackWrap = (View) osdProgTrack.getParent();
         long now = System.currentTimeMillis();
-        ProgramInfo prog = lookupEpg(epgNow, currentChannel);
-        ProgramInfo next = lookupEpg(epgNext, currentChannel);
-        // If cached current program has already ended, promote next if live or refresh EPG
-        if (prog != null && now >= prog.stopMs) {
-            if (next != null && now >= next.startMs && now < next.stopMs) {
-                prog = next;
-                next = null;
-            } else {
-                prog = null;
-            }
-            if (now - epgLoadedAtMs > 60L * 1000L) {
+        List<ProgramInfo> active = getActiveSchedule(currentChannel, now);
+        if (active == null || active.isEmpty()) {
+            epgOffset = 0;
+            if (epgLoadedAtMs > 0 && now - epgLoadedAtMs > 60L * 1000L) {
                 epgLoadedAtMs = 0L;
                 loadEpgAsync();
             }
-        }
-        if (prog != null) {
-            osdProgram.setText(prog.timeRange + "  •  " + prog.title);
+            osdProgram.setText("Informazioni programma non disponibili");
+            osdProgram.setVisibility(View.VISIBLE);
+            trackWrap.setVisibility(View.GONE);
+            osdDesc.setVisibility(View.GONE);
+            osdNext.setVisibility(View.GONE);
+        } else {
+            if (epgOffset < 0) epgOffset = 0;
+            if (epgOffset >= active.size()) epgOffset = active.size() - 1;
+            ProgramInfo prog = active.get(epgOffset);
+            ProgramInfo next = (epgOffset + 1 < active.size()) ? active.get(epgOffset + 1) : null;
+            boolean isLiveNow = (epgOffset == 0 && prog.startMs <= now && now < prog.stopMs);
+
+            String prefix = isLiveNow ? "" : ("▶ " + (epgOffset > 0 ? "(+" + epgOffset + ") " : ""));
+            osdProgram.setText(prefix + prog.timeRange + "  •  " + prog.title);
             osdProgram.setVisibility(View.VISIBLE);
 
             long dur = prog.stopMs - prog.startMs;
-            if (dur > 0) {
+            if (isLiveNow && dur > 0) {
                 final float frac = Math.max(0f, Math.min(1f, (float) (now - prog.startMs) / (float) dur));
                 trackWrap.setVisibility(View.VISIBLE);
                 int measuredW = trackWrap.getWidth();
@@ -688,18 +704,18 @@ public class TvActivity extends Activity {
             } else {
                 osdDesc.setVisibility(View.GONE);
             }
-        } else {
-            osdProgram.setText("Informazioni programma non disponibili");
-            osdProgram.setVisibility(View.VISIBLE);
-            trackWrap.setVisibility(View.GONE);
-            osdDesc.setVisibility(View.GONE);
-        }
 
-        if (next != null) {
-            osdNext.setText("A seguire: " + next.timeRange + "  •  " + next.title);
-            osdNext.setVisibility(View.VISIBLE);
-        } else {
-            osdNext.setVisibility(View.GONE);
+            if (next != null) {
+                String navHint = (epgOffset > 0) ? "   ◀ ▶" : "   ▶";
+                String nextLbl = (epgOffset > 0) ? "Dopo: " : "A seguire: ";
+                osdNext.setText(nextLbl + next.timeRange + "  •  " + next.title + navHint);
+                osdNext.setVisibility(View.VISIBLE);
+            } else if (epgOffset > 0) {
+                osdNext.setText("◀ Torna al programma in onda");
+                osdNext.setVisibility(View.VISIBLE);
+            } else {
+                osdNext.setVisibility(View.GONE);
+            }
         }
 
         osdBanner.setVisibility(View.VISIBLE);
@@ -828,13 +844,11 @@ public class TvActivity extends Activity {
 
     private void loadEpgAsync() {
         long nowCheck = System.currentTimeMillis();
-        if (!CACHED_EPG_NOW.isEmpty() && nowCheck - epgLoadedAtMs < 20L * 60L * 1000L) {
+        if (!CACHED_EPG_SCHEDULE.isEmpty() && nowCheck - epgLoadedAtMs < 20L * 60L * 1000L) {
             epgNameToId.clear();
             epgNameToId.putAll(CACHED_EPG_NAMES);
-            epgNow.clear();
-            epgNow.putAll(CACHED_EPG_NOW);
-            epgNext.clear();
-            epgNext.putAll(CACHED_EPG_NEXT);
+            epgSchedule.clear();
+            epgSchedule.putAll(CACHED_EPG_SCHEDULE);
             if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
                 showBanner(5000);
             }
@@ -862,20 +876,19 @@ public class TvActivity extends Activity {
                     SimpleDateFormat dayDf = new SimpleDateFormat("yyyyMMdd", Locale.ROOT);
                     SimpleDateFormat outDf = new SimpleDateFormat("HH:mm", Locale.ITALIAN);
                     long now = System.currentTimeMillis();
-                    long horizon = now + 6L * 3600L * 1000L;
+                    long horizon = now + 12L * 3600L * 1000L;
                     // Fast string-prefix window (±1 day around now) to skip 85%+ of multi-day XMLTV entries before Date parsing
                     String minDay = dayDf.format(new Date(now - 24L * 3600L * 1000L));
                     String maxDay = dayDf.format(new Date(horizon + 24L * 3600L * 1000L));
 
-                    final Map<String, ProgramInfo> loadedNow = new HashMap<>();
-                    final Map<String, ProgramInfo> loadedNext = new HashMap<>();
+                    final Map<String, List<ProgramInfo>> loadedSchedule = new HashMap<>();
                     final Map<String, String> loadedNames = new HashMap<>();
 
                     String curChId = null;
                     String curProgCh = null;
                     long curStart = 0;
                     long curStop = 0;
-                    int mode = 0; // 0=skip, 1=now, 2=next
+                    boolean keepProg = false;
                     String curTitle = null;
                     String curDesc = null;
                     String curTag = null;
@@ -891,7 +904,7 @@ public class TvActivity extends Activity {
                                 String s = xpp.getAttributeValue(null, "start");
                                 String e = xpp.getAttributeValue(null, "stop");
                                 curProgCh = xpp.getAttributeValue(null, "channel");
-                                mode = 0;
+                                keepProg = false;
                                 if (s != null && e != null && curProgCh != null && s.length() >= 8 && e.length() >= 8) {
                                     String sDay = s.substring(0, 8);
                                     String eDay = e.substring(0, 8);
@@ -902,18 +915,11 @@ public class TvActivity extends Activity {
                                             if (ds != null && de != null) {
                                                 curStart = ds.getTime();
                                                 curStop = de.getTime();
-                                                curProgCh = curProgCh.toLowerCase(Locale.ROOT);
-                                                if (curStart <= now && now < curStop) {
-                                                    mode = 1;
+                                                if (curStop > now && curStart < horizon) {
+                                                    curProgCh = curProgCh.toLowerCase(Locale.ROOT);
+                                                    keepProg = true;
                                                     curTitle = "";
                                                     curDesc = "";
-                                                } else if (curStart >= now && curStart < horizon) {
-                                                    ProgramInfo existing = loadedNext.get(curProgCh);
-                                                    if (existing == null || curStart < existing.startMs) {
-                                                        mode = 2;
-                                                        curTitle = "";
-                                                        curDesc = "";
-                                                    }
                                                 }
                                             }
                                         } catch (Exception ignored) {}
@@ -926,9 +932,9 @@ public class TvActivity extends Activity {
                                 if ("display-name".equals(curTag) && curChId != null) {
                                     String norm = normalizeKey(txt);
                                     if (!norm.isEmpty()) loadedNames.put(norm, curChId);
-                                } else if (mode != 0 && "title".equals(curTag)) {
+                                } else if (keepProg && "title".equals(curTag)) {
                                     curTitle = txt.trim();
-                                } else if (mode == 1 && "desc".equals(curTag)) {
+                                } else if (keepProg && "desc".equals(curTag)) {
                                     curDesc = txt.trim();
                                 }
                             }
@@ -937,13 +943,19 @@ public class TvActivity extends Activity {
                             if ("channel".equals(name)) {
                                 curChId = null;
                             } else if ("programme".equals(name)) {
-                                if (mode != 0 && curProgCh != null && curTitle != null && !curTitle.isEmpty()) {
+                                if (keepProg && curProgCh != null && curTitle != null && !curTitle.isEmpty()) {
                                     String tr = outDf.format(new Date(curStart)) + "–" + outDf.format(new Date(curStop));
                                     ProgramInfo pi = new ProgramInfo(curTitle, curDesc != null ? curDesc : "", tr, curStart, curStop);
-                                    if (mode == 1) loadedNow.put(curProgCh, pi);
-                                    else loadedNext.put(curProgCh, pi);
+                                    List<ProgramInfo> list = loadedSchedule.get(curProgCh);
+                                    if (list == null) {
+                                        list = new ArrayList<>(6);
+                                        loadedSchedule.put(curProgCh, list);
+                                    }
+                                    if (list.size() < 8) {
+                                        list.add(pi);
+                                    }
                                 }
-                                mode = 0;
+                                keepProg = false;
                                 curProgCh = null;
                             }
                             curTag = null;
@@ -951,23 +963,29 @@ public class TvActivity extends Activity {
                         event = xpp.next();
                     }
 
+                    // Sort each channel's upcoming schedule by start time
+                    for (List<ProgramInfo> list : loadedSchedule.values()) {
+                        java.util.Collections.sort(list, new java.util.Comparator<ProgramInfo>() {
+                            @Override
+                            public int compare(ProgramInfo a, ProgramInfo b) {
+                                return Long.compare(a.startMs, b.startMs);
+                            }
+                        });
+                    }
+
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
                             CACHED_EPG_NAMES.clear();
                             CACHED_EPG_NAMES.putAll(loadedNames);
-                            CACHED_EPG_NOW.clear();
-                            CACHED_EPG_NOW.putAll(loadedNow);
-                            CACHED_EPG_NEXT.clear();
-                            CACHED_EPG_NEXT.putAll(loadedNext);
+                            CACHED_EPG_SCHEDULE.clear();
+                            CACHED_EPG_SCHEDULE.putAll(loadedSchedule);
                             epgLoadedAtMs = System.currentTimeMillis();
 
                             epgNameToId.clear();
                             epgNameToId.putAll(loadedNames);
-                            epgNow.clear();
-                            epgNow.putAll(loadedNow);
-                            epgNext.clear();
-                            epgNext.putAll(loadedNext);
+                            epgSchedule.clear();
+                            epgSchedule.putAll(loadedSchedule);
                             if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
                                 showBanner(5000);
                             }
@@ -995,6 +1013,7 @@ public class TvActivity extends Activity {
                 .putInt(KEY_LAST_CH_INDEX, index)
                 .apply();
         lastTechInfo = "";
+        epgOffset = 0;
         loadingBar.setVisibility(View.VISIBLE);
         showBanner(5500);
 
@@ -1034,7 +1053,13 @@ public class TvActivity extends Activity {
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_INFO) {
-                showBanner(5500);
+                if (osdBanner != null && osdBanner.getVisibility() == View.VISIBLE) {
+                    epgOffset++;
+                    showBanner(6500);
+                } else {
+                    epgOffset = 0;
+                    showBanner(6000);
+                }
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) {
@@ -1044,6 +1069,12 @@ public class TvActivity extends Activity {
             if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SEARCH) {
                 drawer.setVisibility(View.VISIBLE);
                 searchInput.requestFocus();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                    && osdBanner != null && osdBanner.getVisibility() == View.VISIBLE && epgOffset > 0) {
+                epgOffset--;
+                showBanner(6500);
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
@@ -1099,8 +1130,7 @@ public class TvActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
-            CACHED_EPG_NOW.clear();
-            CACHED_EPG_NEXT.clear();
+            CACHED_EPG_SCHEDULE.clear();
             CACHED_EPG_NAMES.clear();
             epgLoadedAtMs = 0L;
             CACHED_CHANNELS.clear();

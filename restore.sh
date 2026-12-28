@@ -30,6 +30,8 @@ adb -s "${IP}:5555" shell settings delete secure settingsApp:appUsageData:value 
 adb -s "${IP}:5555" shell settings delete secure settingsApp:deviceUsageData:value >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_enabled 1 >/dev/null 2>&1 || true
 adb -s "${IP}:5555" shell settings put global com.amazon.tv.settings.featured_item_video_volume 1.0 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put secure screensaver_enabled 1 >/dev/null 2>&1 || true
+adb -s "${IP}:5555" shell settings put system screen_off_timeout 300000 >/dev/null 2>&1 || true
 
 echo "==> Riattivazione di tutti i pacchetti Amazon disabilitati..."
 for pkg in $(adb -s "${IP}:5555" shell pm list packages -d | sed 's/package://g' | tr -d '\r'); do

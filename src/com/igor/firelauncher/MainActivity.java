@@ -81,7 +81,8 @@ public class MainActivity extends Activity {
     public static final String KEY_SCREENSAVER_MIN = "screensaver_min";
     public static final String KEY_HOME_STANDBY_MIN = "home_standby_min";
     public static final String KEY_SLEEP_TIMER_MIN = "default_sleep_timer_min";
-    public static final String USER_AGENT = "LumaTV/1.3.2";
+    public static final String KEY_TV_MODE = "tv_live_mode"; // auto | tuner | iptv
+    public static final String USER_AGENT = "LumaTV/1.4.0";
     public static final String DEFAULT_M3U_URL = "builtin://italy";
     public static final String DEFAULT_JF_URL = "";
     public static final String DEFAULT_JF_TOKEN = "";
@@ -89,17 +90,24 @@ public class MainActivity extends Activity {
 
     private static final List<String> PINNED_PACKAGES = Arrays.asList(
             "com.amazon.firebat",
+            "com.amazon.amazonvideo.livingroom",
             "com.stremio.one",
             "org.jellyfin.androidtv",
             "com.amazon.firetv.youtube",
+            "com.google.android.youtube.tv",
             "com.aurora.store");
 
     private static final Set<String> HIDDEN_PACKAGES = new HashSet<>(Arrays.asList(
             "com.igor.firelauncher",
             "com.amazon.tv.launcher",
             "com.amazon.firehomestarter",
+            "com.google.android.tvlauncher",
+            "com.google.android.apps.tv.launcherx",
             "com.android.settings",
             "org.liskovsoft.androidtv.rukeyboard"));
+
+    private boolean isFireOsDevice = false;
+    private boolean hasHardwareTunerDevice = false;
 
     private TextView clockView;
     private TextView dateView;
@@ -221,7 +229,173 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        isFireOsDevice = detectFireOs();
+        hasHardwareTunerDevice = detectHardwareTuner();
         setContentView(buildUi());
+    }
+
+    private boolean detectFireOs() {
+        if ("Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER)) {
+            return true;
+        }
+        try {
+            getPackageManager().getPackageInfo("com.amazon.tv.launcher", 0);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean detectHardwareTuner() {
+        try {
+            android.media.tv.TvInputManager tim =
+                    (android.media.tv.TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+            if (tim == null) return false;
+            List<android.media.tv.TvInputInfo> inputs = tim.getTvInputList();
+            if (inputs == null) return false;
+            for (android.media.tv.TvInputInfo info : inputs) {
+                if (info == null) continue;
+                if (info.getType() == android.media.tv.TvInputInfo.TYPE_TUNER
+                        && !info.isPassthroughInput()) {
+                    // Require hardware/system tuner (avoid virtual preview inputs like VLC)
+                    String id = info.getId();
+                    if (id != null && id.contains("/HW")) {
+                        return true;
+                    }
+                    try {
+                        ApplicationInfo ai = getPackageManager()
+                                .getApplicationInfo(info.getServiceInfo().packageName, 0);
+                        if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+                            return true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private List<android.media.tv.TvInputInfo> getExternalInputs() {
+        List<android.media.tv.TvInputInfo> out = new ArrayList<>();
+        try {
+            android.media.tv.TvInputManager tim =
+                    (android.media.tv.TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+            if (tim == null) return out;
+            List<android.media.tv.TvInputInfo> all = tim.getTvInputList();
+            if (all == null) return out;
+            for (android.media.tv.TvInputInfo info : all) {
+                if (info != null && info.isPassthroughInput() && info.getParentId() == null) {
+                    out.add(info);
+                }
+            }
+            Collections.sort(out, new Comparator<android.media.tv.TvInputInfo>() {
+                @Override
+                public int compare(android.media.tv.TvInputInfo a, android.media.tv.TvInputInfo b) {
+                    String la = getInputDisplayName(a);
+                    String lb = getInputDisplayName(b);
+                    return la.compareToIgnoreCase(lb);
+                }
+            });
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private String getInputDisplayName(android.media.tv.TvInputInfo info) {
+        if (info == null) return "";
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                CharSequence custom = info.loadCustomLabel(this);
+                if (custom != null && custom.length() > 0) return custom.toString();
+            }
+            CharSequence lbl = info.loadLabel(this);
+            if (lbl != null && lbl.length() > 0) return lbl.toString();
+        } catch (Exception ignored) {}
+        return info.getId();
+    }
+
+    private void showHdmiInputsDialog() {
+        final List<android.media.tv.TvInputInfo> inputs = getExternalInputs();
+        if (inputs.isEmpty()) {
+            Toast.makeText(this, "Nessun ingresso HDMI/esterno rilevato", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.media.tv.TvInputManager tim =
+                (android.media.tv.TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+        final String[] labels = new String[inputs.size()];
+        for (int i = 0; i < inputs.size(); i++) {
+            android.media.tv.TvInputInfo info = inputs.get(i);
+            String name = getInputDisplayName(info);
+            String dot = "○ ";
+            if (tim != null) {
+                try {
+                    int st = tim.getInputState(info.getId());
+                    if (st == android.media.tv.TvInputManager.INPUT_STATE_CONNECTED) {
+                        dot = "● ";
+                    } else if (st == android.media.tv.TvInputManager.INPUT_STATE_CONNECTED_STANDBY) {
+                        dot = "◐ ";
+                    }
+                } catch (Exception ignored) {}
+            }
+            labels[i] = dot + name;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Ingressi HDMI / Esterni")
+                .setItems(labels, (d, which) -> {
+                    android.media.tv.TvInputInfo picked = inputs.get(which);
+                    try {
+                        android.net.Uri uri = android.media.tv.TvContract
+                                .buildChannelUriForPassthroughInput(picked.getId());
+                        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this,
+                                "Impossibile aprire " + getInputDisplayName(picked),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Chiudi", null)
+                .show();
+    }
+
+    private boolean shouldUseNativeTuner() {
+        String mode = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TV_MODE, "auto");
+        if ("tuner".equals(mode)) return true;
+        if ("iptv".equals(mode)) return false;
+        return hasHardwareTunerDevice;
+    }
+
+    private void openLiveTv() {
+        if (shouldUseNativeTuner()) {
+            // 1. Prefer known native TV apps via Leanback launcher intent (avoids blank-URI channel scan on Sony TVX)
+            String[] nativeTvPkgs = {
+                    "com.sony.dtv.tvx",
+                    "com.google.android.tv",
+                    "org.droidtv.playtv",
+                    "com.tcl.tv",
+                    "com.mediatek.wwtv.tvcenter"
+            };
+            PackageManager pm = getPackageManager();
+            for (String pkg : nativeTvPkgs) {
+                try {
+                    Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+                    if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+                    if (i != null) {
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        return;
+                    }
+                } catch (Exception ignored) {}
+            }
+            // 2. Generic Android TV Channels URI fallback
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.Channels.CONTENT_URI);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {}
+        }
+        startActivity(new Intent(MainActivity.this, TvActivity.class));
     }
 
     @Override
@@ -650,7 +824,18 @@ public class MainActivity extends Activity {
         }
         clockBox.addView(weatherView);
 
-        // Top right quick pills (clean & compact)
+        // Top right quick pills (clean, compact & platform-adaptive)
+        if (!getExternalInputs().isEmpty()) {
+            header.addView(makePill("Ingressi", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showHdmiInputsDialog();
+                }
+            }));
+            View spacerIn = new View(this);
+            header.addView(spacerIn, new LinearLayout.LayoutParams(dp(10), 1));
+        }
+
         header.addView(makePill("Impostazioni", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -658,25 +843,29 @@ public class MainActivity extends Activity {
             }
         }));
 
-        View spacer2 = new View(this);
-        header.addView(spacer2, new LinearLayout.LayoutParams(dp(10), 1));
+        if (isFireOsDevice) {
+            View spacer2 = new View(this);
+            header.addView(spacer2, new LinearLayout.LayoutParams(dp(10), 1));
 
-        header.addView(makePill("Amazon", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openAmazonHome();
-            }
-        }));
+            header.addView(makePill("Amazon", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openAmazonHome();
+                }
+            }));
+        }
 
-        View spacer3 = new View(this);
-        header.addView(spacer3, new LinearLayout.LayoutParams(dp(10), 1));
+        if (isFireOsDevice || HomeInterceptorService.instance != null) {
+            View spacer3 = new View(this);
+            header.addView(spacer3, new LinearLayout.LayoutParams(dp(10), 1));
 
-        header.addView(makeIconPill(R.drawable.ic_power, "Spegni TV", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                sleepDeviceAndTv();
-            }
-        }));
+            header.addView(makeIconPill(R.drawable.ic_power, "Spegni TV", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sleepDeviceAndTv();
+                }
+            }));
+        }
 
         // Unified 6-column app grid: fits all 6 icons symmetrically, wraps extras to
         // row 2+
@@ -777,7 +966,7 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        startActivity(new Intent(MainActivity.this, TvActivity.class));
+                        openLiveTv();
                     }
                 });
         appGrid.addView(tvCard, makeGridParams(appGridGap));
@@ -1073,122 +1262,161 @@ public class MainActivity extends Activity {
         final int saverMin = prefs.getInt(KEY_SCREENSAVER_MIN, 5);
         final int standbyMin = prefs.getInt(KEY_HOME_STANDBY_MIN, 20);
         final int sleepMin = prefs.getInt(KEY_SLEEP_TIMER_MIN, 0);
-        final String[] items = new String[] {
-                "Libera RAM adesso",
-                "Ordina app nella Home",
-                "Gestisci app nella Home (Mostra/Nascondi)",
-                "Salvaschermo orologio: " + (saverMin <= 0 ? "Off" : saverMin + " min"),
-                "Standby automatico Home: " + (standbyMin <= 0 ? "Mai" : standbyMin + " min"),
-                "Sleep Timer predefinito TV: " + (sleepMin <= 0 ? "Off" : sleepMin + " min"),
-                "Meteo in alto: " + (showWeather ? "ON" : "OFF"),
-                "Intervallo sfondo: " + formatInterval(bgSec),
-                "Sorgente sfondo: " + srcLabel,
-                "Cambia sfondo adesso",
-                "Continua a guardare (Jellyfin)",
-                "Continua a guardare (Stremio)",
-                "Lista TV M3U",
-                "Info video/audio nel banner: " + (showTech ? "ON" : "OFF"),
-                "Stato RAM e Spazio",
-                "Ricarica app installate",
-                "Wi-Fi e Rete",
-                "Schermo e Audio",
-                "Telecomando e Bluetooth",
-                "Applicazioni Fire TV",
-                "La mia Fire TV",
-                "Accessibilità",
-                "Apri Home Amazon (5 min)"
-        };
+        final String tvMode = prefs.getString(KEY_TV_MODE, "auto");
+        final String tvModeLabel = "tuner".equals(tvMode) ? "Tuner TV nativo"
+                : ("iptv".equals(tvMode) ? "Streaming IPTV"
+                        : ("Auto (" + (hasHardwareTunerDevice ? "Tuner TV" : "IPTV") + ")"));
+
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+
+        labels.add("Libera RAM adesso");
+        actions.add(this::freeRamNow);
+
+        if (!getExternalInputs().isEmpty()) {
+            labels.add("Ingressi HDMI / Esterni");
+            actions.add(this::showHdmiInputsDialog);
+        }
+
+        labels.add("Sorgente TV Live: " + tvModeLabel);
+        actions.add(this::showTvModeDialog);
+
+        labels.add("Ordina app nella Home");
+        actions.add(this::showReorderAppsDialog);
+
+        labels.add("Gestisci app nella Home (Mostra/Nascondi)");
+        actions.add(this::showManageAppsDialog);
+
+        labels.add("Salvaschermo orologio: " + (saverMin <= 0 ? "Off" : saverMin + " min"));
+        actions.add(this::showScreensaverDialog);
+
+        labels.add("Standby automatico Home: " + (standbyMin <= 0 ? "Mai" : standbyMin + " min"));
+        actions.add(this::showHomeStandbyDialog);
+
+        if (!shouldUseNativeTuner()) {
+            labels.add("Sleep Timer predefinito TV: " + (sleepMin <= 0 ? "Off" : sleepMin + " min"));
+            actions.add(this::showDefaultSleepTimerDialog);
+        }
+
+        labels.add("Meteo in alto: " + (showWeather ? "ON" : "OFF"));
+        actions.add(() -> {
+            prefs.edit().putBoolean(KEY_SHOW_WEATHER, !showWeather).apply();
+            if (weatherView != null) {
+                weatherView.setVisibility(!showWeather ? View.VISIBLE : View.GONE);
+            }
+            if (!showWeather) loadWeatherAsync();
+            Toast.makeText(MainActivity.this,
+                    "Meteo: " + (!showWeather ? "attivo" : "nascosto"),
+                    Toast.LENGTH_SHORT).show();
+        });
+
+        labels.add("Intervallo sfondo: " + formatInterval(bgSec));
+        actions.add(this::showBgIntervalDialog);
+
+        labels.add("Sorgente sfondo: " + srcLabel);
+        actions.add(this::showBgSourceDialog);
+
+        labels.add("Cambia sfondo adesso");
+        actions.add(() -> fetchNextWallpaper(true));
+
+        labels.add("Continua a guardare (Jellyfin)");
+        actions.add(this::showJellyfinConfigDialog);
+
+        labels.add("Continua a guardare (Stremio)");
+        actions.add(this::showStremioManagerDialog);
+
+        if (!shouldUseNativeTuner()) {
+            labels.add("Lista TV M3U");
+            actions.add(this::showM3uDialog);
+
+            labels.add("Info video/audio nel banner: " + (showTech ? "ON" : "OFF"));
+            actions.add(() -> {
+                prefs.edit().putBoolean(KEY_SHOW_TECH, !showTech).apply();
+                Toast.makeText(MainActivity.this,
+                        "Info video/audio: " + (!showTech ? "attive" : "nascoste"),
+                        Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        labels.add("Stato RAM e Spazio");
+        actions.add(this::showSystemStatusDialog);
+
+        labels.add("Ricarica app installate");
+        actions.add(() -> {
+            View f = populateAppGrid();
+            if (f != null) f.requestFocus();
+            loadContinueWatchingAsync();
+        });
+
+        if (isFireOsDevice) {
+            labels.add("Wi-Fi e Rete");
+            actions.add(() -> openDirectSettings("com.amazon.tv.settings.v2/.tv.network.NetworkActivity"));
+            labels.add("Schermo e Audio");
+            actions.add(() -> openDirectSettings("com.amazon.tv.settings.v2/.tv.display_sounds.DisplayAndSoundsActivity"));
+            labels.add("Telecomando e Bluetooth");
+            actions.add(() -> openDirectSettings(
+                    "com.amazon.tv.settings.v2/.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity"));
+            labels.add("Applicazioni Fire TV");
+            actions.add(() -> openDirectSettings("com.amazon.tv.settings.v2/.tv.applications.ApplicationsActivity"));
+            labels.add("La mia Fire TV");
+            actions.add(() -> openDirectSettings("com.amazon.tv.settings.v2/.tv.device.DeviceActivity"));
+            labels.add("Accessibilità");
+            actions.add(() -> openDirectSettings("com.amazon.tv.settings.v2/.tv.accessibility.AccessibilityActivity"));
+            labels.add("Apri Home Amazon (5 min)");
+            actions.add(this::openAmazonHome);
+        } else {
+            labels.add("Wi-Fi e Rete");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_WIFI_SETTINGS));
+            labels.add("Schermo e Audio");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_DISPLAY_SETTINGS));
+            labels.add("Telecomando e Bluetooth");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+            labels.add("Applicazioni");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS));
+            labels.add("Accessibilità");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            labels.add("Impostazioni di sistema");
+            actions.add(() -> openAndroidSetting(android.provider.Settings.ACTION_SETTINGS));
+        }
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Impostazioni LumaTV")
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0:
-                            freeRamNow();
-                            break;
-                        case 1:
-                            showReorderAppsDialog();
-                            break;
-                        case 2:
-                            showManageAppsDialog();
-                            break;
-                        case 3:
-                            showScreensaverDialog();
-                            break;
-                        case 4:
-                            showHomeStandbyDialog();
-                            break;
-                        case 5:
-                            showDefaultSleepTimerDialog();
-                            break;
-                        case 6:
-                            prefs.edit().putBoolean(KEY_SHOW_WEATHER, !showWeather).apply();
-                            if (weatherView != null) {
-                                weatherView.setVisibility(!showWeather ? View.VISIBLE : View.GONE);
-                            }
-                            if (!showWeather) loadWeatherAsync();
-                            Toast.makeText(MainActivity.this,
-                                    "Meteo: " + (!showWeather ? "attivo" : "nascosto"),
-                                    Toast.LENGTH_SHORT).show();
-                            break;
-                        case 7:
-                            showBgIntervalDialog();
-                            break;
-                        case 8:
-                            showBgSourceDialog();
-                            break;
-                        case 9:
-                            fetchNextWallpaper(true);
-                            break;
-                        case 10:
-                            showJellyfinConfigDialog();
-                            break;
-                        case 11:
-                            showStremioManagerDialog();
-                            break;
-                        case 12:
-                            showM3uDialog();
-                            break;
-                        case 13:
-                            prefs.edit().putBoolean(KEY_SHOW_TECH, !showTech).apply();
-                            Toast.makeText(MainActivity.this,
-                                    "Info video/audio: " + (!showTech ? "attive" : "nascoste"),
-                                    Toast.LENGTH_SHORT).show();
-                            break;
-                        case 14:
-                            showSystemStatusDialog();
-                            break;
-                        case 15:
-                            View f = populateAppGrid();
-                            if (f != null) f.requestFocus();
-                            loadContinueWatchingAsync();
-                            break;
-                        case 16:
-                            openDirectSettings("com.amazon.tv.settings.v2/.tv.network.NetworkActivity");
-                            break;
-                        case 17:
-                            openDirectSettings("com.amazon.tv.settings.v2/.tv.display_sounds.DisplayAndSoundsActivity");
-                            break;
-                        case 18:
-                            openDirectSettings(
-                                    "com.amazon.tv.settings.v2/.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity");
-                            break;
-                        case 19:
-                            openDirectSettings("com.amazon.tv.settings.v2/.tv.applications.ApplicationsActivity");
-                            break;
-                        case 20:
-                            openDirectSettings("com.amazon.tv.settings.v2/.tv.device.DeviceActivity");
-                            break;
-                        case 21:
-                            openDirectSettings("com.amazon.tv.settings.v2/.tv.accessibility.AccessibilityActivity");
-                            break;
-                        case 22:
-                            openAmazonHome();
-                            break;
-                    }
-                })
+                .setTitle("Impostazioni LumaTV" + (isFireOsDevice ? "" : " (Android TV)"))
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Chiudi", null)
                 .show();
+    }
+
+    private void showTvModeDialog() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String[] labels = new String[] {
+                "Automatica (" + (hasHardwareTunerDevice ? "Tuner TV nativo" : "Streaming IPTV") + ")",
+                "Tuner TV nativo (antenna / sat)",
+                "Streaming IPTV integrato (ExoPlayer + M3U)"
+        };
+        final String[] vals = new String[] { "auto", "tuner", "iptv" };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Sorgente TV Live")
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putString(KEY_TV_MODE, vals[which]).apply();
+                    Toast.makeText(MainActivity.this, "TV Live: " + labels[which], Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void openAndroidSetting(String action) {
+        try {
+            Intent i = new Intent(action);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(android.provider.Settings.ACTION_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Impostazioni non disponibili", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     private void showHomeStandbyDialog() {

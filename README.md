@@ -11,13 +11,11 @@
 ![Build](https://img.shields.io/badge/Build-aapt2%20%2B%20R8%20(No%20Gradle)-10B981?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-slate?style=flat-square)
 
-![LumaTV Demo](screenshots/demo.gif?raw=true&v=2)
-
-**Fire OS 7 (Fire TV Stick)**
-![LumaTV Home Fire OS](screenshots/home.png?raw=true&v=3)
-
-**Android TV 12 (Sony BRAVIA — Auto Tuner + HDMI Inputs)**
-![LumaTV Home Android TV](screenshots/home-androidtv.png?raw=true&v=1)
+| **Fire OS 7 (Fire TV Stick)** | **Android TV 12 (Sony BRAVIA)** |
+| :---: | :---: |
+| ![LumaTV Home Fire OS](screenshots/home.png?raw=true&v=4) | ![LumaTV Home Android TV](screenshots/home-androidtv.png?raw=true&v=2) |
+| ![LumaTV Fire OS Live TV Demo](screenshots/demo.gif?raw=true&v=2) | ![LumaTV Android TV Demo](screenshots/demo-androidtv.gif?raw=true&v=1) |
+| *Home + Built-in Live TV (ExoPlayer + EPG)* | *Gaussian Glow + HDMI Inputs + Android TV Settings* |
 
 </div>
 

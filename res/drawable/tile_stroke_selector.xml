@@ -2,8 +2,8 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="#00000000" />
-            <stroke android:width="3dp" android:color="#93C5FD" />
+            <solid android:color="#12FFFFFF" />
+            <stroke android:width="2dp" android:color="#F0F9FF" />
             <corners android:radius="12dp" />
         </shape>
     </item>

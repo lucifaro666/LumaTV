@@ -13,7 +13,11 @@
 
 ![LumaTV Demo](screenshots/demo.gif?raw=true&v=2)
 
-![LumaTV Home](screenshots/home.png?raw=true&v=3)
+**Fire OS 7 (Fire TV Stick)**
+![LumaTV Home Fire OS](screenshots/home.png?raw=true&v=3)
+
+**Android TV 12 (Sony BRAVIA — Auto Tuner + HDMI Inputs)**
+![LumaTV Home Android TV](screenshots/home-androidtv.png?raw=true&v=1)
 
 </div>
 
@@ -126,20 +130,23 @@ Launcher ultra-leggero (**`674 KB`** con shrinking R8, senza root e senza Gradle
 - **Pacchetti Amazon disabilitati**: **`74+`** *(tutti reversibili con `restore.sh`)*.
 
 ### Installazione rapida
-1. Scarica `luma-tv.apk` dalla pagina **Releases** insieme a `install.sh` (Linux/macOS) o `install.bat` (Windows).
-2. Attiva **Debug ADB** sulla Fire Stick (*Impostazioni → La mia Fire TV → Opzioni sviluppatore*).
-3. Esegui `./install.sh` (o doppio clic su `install.bat`) e inserisci l'IP della Fire Stick.
+- **Su Fire TV Stick (Fire OS 7)**:
+  1. Scarica `luma-tv.apk` dalla pagina **Releases** insieme a `install.sh` (Linux/macOS) o `install.bat` (Windows).
+  2. Attiva **Debug ADB** sulla Fire Stick (*Impostazioni → La mia Fire TV → Opzioni sviluppatore*).
+  3. Esegui `./install.sh` (o doppio clic su `install.bat`) e inserisci l'IP della Fire Stick.
+- **Su Android TV / Google TV (es. Sony BRAVIA)**:
+  - Installa solo `luma-tv.apk` (via ADB o file manager): LumaTV si adatta automaticamente a Android TV, attiva il pulsante **Ingressi** HDMI e apre il **Tuner TV nativo** sulla tile *TV Live*. *(Non eseguire `install.sh` su Android TV.)*
 
-### Controlli TV Live
+### Controlli TV Live (modalità IPTV integrata)
 - **Su / Giù**: zapping tra i canali (dopo la ricerca il filtro si azzera da solo così Su/Giù scorre l'intera lista).
-- **Destra / Info**: mostra il banner OSD (risoluzione, fps, audio, EPG e *A seguire*).
-- **OK / Sinistra**: apre la lista canali sul canale corrente.
+- **Destra / Info**: apre il banner OSD (risoluzione, fps, audio, EPG); premi ancora **Destra** per scorrere i programmi successivi (fino a 8 programmi / 12 ore) e **Sinistra** per tornare al programma in onda.
+- **OK / Sinistra** *(a banner chiuso o sul live)*: apre la lista canali sul canale corrente.
 - **MENU / Cerca**: apre la lista con focus già nella ricerca (anche da lista aperta).
 - **Tieni premuto OK** su un canale: aggiungi/rimuovi dai **Preferiti (`★`)**.
 - **Play / Pausa**: apre lo **Sleep Timer** (`15 / 30 / 60 / 90 min`) con conto alla rovescia nel banner OSD.
 
 ### Configurazione dopo l'installazione
-Apri **Impostazioni** in alto a destra su LumaTV per configurare: **Ordina app nella Home**, mostra/nascondi app, **Salvaschermo orologio** (anti burn-in su fondo nero), **Sleep Timer predefinito TV**, sfondi dinamici, **Jellyfin** (URL server + API Key), **Stremio** (Email+Password usate una sola volta per ottenere `authKey`, mai salvate), lista M3U, meteo e **Libera RAM**.
+Apri **Impostazioni** in alto a destra su LumaTV per configurare: **Ingressi HDMI** (su Smart TV), **Sorgente TV Live** (`Auto / Tuner TV / IPTV`), **Ordina app nella Home**, mostra/nascondi app, **Salvaschermo orologio** (anti burn-in su fondo nero), **Standby automatico Home** (`10 / 20 / 30 / 60 min / Mai`), **Sleep Timer predefinito TV**, sfondi dinamici, **Jellyfin** (URL server + API Key), **Stremio** (Email+Password usate una sola volta per ottenere `authKey`, mai salvate), lista M3U, meteo e **Libera RAM**.
 
 </details>
 

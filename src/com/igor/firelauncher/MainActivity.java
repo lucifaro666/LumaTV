@@ -868,10 +868,11 @@ public class MainActivity extends Activity {
         }
 
         // Unified 6-column app grid: fits all 6 icons symmetrically, wraps extras to
-        // row 2+
+        // row 2+ (each tile includes 10dp soft Gaussian glow padding; -8dp horizontal overlap keeps 12dp visual gap)
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        appGridGap = dp(12);
-        int usableW = dm.widthPixels - dp(64) - dp(8) - appGridGap * 5;
+        int visualGap = dp(12);
+        appGridGap = -dp(8);
+        int usableW = dm.widthPixels - dp(64) - visualGap * 5 - dp(20);
         appTileW = Math.max(dp(110), usableW / 6);
         appTileH = Math.round(appTileW * 9f / 16f);
 
@@ -1166,6 +1167,32 @@ public class MainActivity extends Activity {
                 });
     }
 
+    private static class GlowDrawable extends Drawable {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final float inset;
+        private final float radius;
+
+        GlowDrawable(int color, float blurRadius, float inset, float cornerRadius) {
+            this.inset = inset;
+            this.radius = cornerRadius;
+            paint.setColor(color);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setMaskFilter(new android.graphics.BlurMaskFilter(blurRadius, android.graphics.BlurMaskFilter.Blur.OUTER));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            canvas.drawRoundRect(rect, radius, radius, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     private View makeFullBleedTile(Drawable banner, Drawable icon, String label,
             int w, int h, View.OnClickListener onClick) {
         LinearLayout wrap = new LinearLayout(this);
@@ -1175,10 +1202,25 @@ public class MainActivity extends Activity {
         wrap.setClickable(true);
         wrap.setClipChildren(false);
         wrap.setClipToPadding(false);
-        wrap.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int glowPad = dp(10);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(w + glowPad * 2, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout glowWrap = new FrameLayout(this);
+        glowWrap.setLayoutParams(new LinearLayout.LayoutParams(w + glowPad * 2, h + glowPad * 2));
+        glowWrap.setClipChildren(false);
+        glowWrap.setClipToPadding(false);
+
+        final View glowView = new View(this);
+        glowView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        glowView.setBackground(new GlowDrawable(Color.parseColor("#E638BDF8"), dp(9), glowPad, dp(12)));
+        glowView.setVisibility(View.INVISIBLE);
+        glowWrap.addView(glowView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         FrameLayout tile = new FrameLayout(this);
-        tile.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+        FrameLayout.LayoutParams tileLp = new FrameLayout.LayoutParams(w, h, Gravity.CENTER);
+        tile.setLayoutParams(tileLp);
+        tile.setDuplicateParentStateEnabled(true);
         applyRoundedOutline(tile, dp(12));
 
         ImageView iv = new ImageView(this);
@@ -1202,7 +1244,8 @@ public class MainActivity extends Activity {
         tile.addView(border, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        wrap.addView(tile);
+        glowWrap.addView(tile);
+        wrap.addView(glowWrap);
 
         final TextView tv = new TextView(this);
         tv.setText(label);
@@ -1213,16 +1256,17 @@ public class MainActivity extends Activity {
         tv.setShadowLayer(6f, 0f, 1f, Color.parseColor("#CC000000"));
         LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
                 w, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvLp.topMargin = dp(6);
+        tvLp.topMargin = dp(2);
         wrap.addView(tv, tvLp);
 
         wrap.setOnClickListener(onClick);
         wrap.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View view, boolean hasFocus) {
+                glowView.setVisibility(hasFocus ? View.VISIBLE : View.INVISIBLE);
                 view.animate()
-                        .scaleX(hasFocus ? 1.09f : 1.0f)
-                        .scaleY(hasFocus ? 1.09f : 1.0f)
+                        .scaleX(hasFocus ? 1.07f : 1.0f)
+                        .scaleY(hasFocus ? 1.07f : 1.0f)
                         .setDuration(110)
                         .start();
                 tv.setTextColor(hasFocus ? Color.WHITE : Color.parseColor("#CBD5E1"));
@@ -2077,12 +2121,26 @@ public class MainActivity extends Activity {
             wrap.setClickable(true);
             wrap.setClipChildren(false);
             wrap.setClipToPadding(false);
-            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(cwW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            wlp.rightMargin = dp(14);
+            int cwGlowPad = dp(10);
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(cwW + cwGlowPad * 2, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wlp.rightMargin = -dp(4);
             wrap.setLayoutParams(wlp);
 
+            FrameLayout glowWrap = new FrameLayout(this);
+            glowWrap.setLayoutParams(new LinearLayout.LayoutParams(cwW + cwGlowPad * 2, cwH + cwGlowPad * 2));
+            glowWrap.setClipChildren(false);
+            glowWrap.setClipToPadding(false);
+
+            final View cwGlowView = new View(this);
+            cwGlowView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            cwGlowView.setBackground(new GlowDrawable(Color.parseColor("#E638BDF8"), dp(9), cwGlowPad, dp(12)));
+            cwGlowView.setVisibility(View.INVISIBLE);
+            glowWrap.addView(cwGlowView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
             FrameLayout tile = new FrameLayout(this);
-            tile.setLayoutParams(new LinearLayout.LayoutParams(cwW, cwH));
+            tile.setLayoutParams(new FrameLayout.LayoutParams(cwW, cwH, Gravity.CENTER));
+            tile.setDuplicateParentStateEnabled(true);
             tile.setBackgroundColor(Color.parseColor("#CC0F172A"));
             applyRoundedOutline(tile, dp(12));
 
@@ -2111,7 +2169,8 @@ public class MainActivity extends Activity {
             tile.addView(border, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            wrap.addView(tile);
+            glowWrap.addView(tile);
+            wrap.addView(glowWrap);
 
             final TextView t1 = new TextView(this);
             t1.setText(item.title);
@@ -2121,7 +2180,8 @@ public class MainActivity extends Activity {
             t1.setSingleLine(true);
             t1.setShadowLayer(6f, 0f, 1f, Color.parseColor("#CC000000"));
             LinearLayout.LayoutParams t1Lp = new LinearLayout.LayoutParams(cwW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            t1Lp.topMargin = dp(5);
+            t1Lp.leftMargin = cwGlowPad;
+            t1Lp.topMargin = dp(2);
             wrap.addView(t1, t1Lp);
 
             if (item.subtitle != null && !item.subtitle.isEmpty()) {
@@ -2131,7 +2191,9 @@ public class MainActivity extends Activity {
                 t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
                 t2.setSingleLine(true);
                 t2.setShadowLayer(6f, 0f, 1f, Color.parseColor("#CC000000"));
-                wrap.addView(t2);
+                LinearLayout.LayoutParams t2Lp = new LinearLayout.LayoutParams(cwW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                t2Lp.leftMargin = cwGlowPad;
+                wrap.addView(t2, t2Lp);
             }
 
             wrap.setOnClickListener(new View.OnClickListener() {
@@ -2143,7 +2205,8 @@ public class MainActivity extends Activity {
             wrap.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 @Override
                 public void onFocusChange(View view, boolean hasFocus) {
-                    view.animate().scaleX(hasFocus ? 1.07f : 1.0f).scaleY(hasFocus ? 1.07f : 1.0f).setDuration(110)
+                    cwGlowView.setVisibility(hasFocus ? View.VISIBLE : View.INVISIBLE);
+                    view.animate().scaleX(hasFocus ? 1.06f : 1.0f).scaleY(hasFocus ? 1.06f : 1.0f).setDuration(110)
                             .start();
                     t1.setTextColor(hasFocus ? Color.WHITE : Color.parseColor("#F1F5F9"));
                 }
